@@ -33,6 +33,38 @@ describe("ch user validation", () => {
     expect(result.error?.issues[0]?.message).toBe("Password is required for the selected authentication type");
   });
 
+  it("accepts bcrypt_password and a well-formed bcrypt_hash", () => {
+    const hash = "$2b$12$abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0";
+
+    expect(
+      createCHUserSchema.safeParse({ username: "a", password: "secret", authType: "bcrypt_password" }).success
+    ).toBe(true);
+    expect(
+      createCHUserSchema.safeParse({ username: "a", password: hash, authType: "bcrypt_hash" }).success
+    ).toBe(true);
+    expect(
+      updateCHUserSchema.safeParse({ username: "a", password: hash, authType: "bcrypt_hash" }).success
+    ).toBe(true);
+  });
+
+  it("rejects a malformed bcrypt_hash and requires a value for bcrypt types", () => {
+    const malformed = createCHUserSchema.safeParse({
+      username: "a",
+      password: "plain",
+      authType: "bcrypt_hash",
+    });
+    expect(malformed.success).toBe(false);
+    expect(malformed.error?.issues[0]?.message).toBe("A valid bcrypt hash is required for bcrypt_hash");
+
+    expect(
+      updateCHUserSchema.safeParse({ username: "a", password: "plain", authType: "bcrypt_hash" }).success
+    ).toBe(false);
+
+    const missing = createCHUserSchema.safeParse({ username: "a", authType: "bcrypt_password" });
+    expect(missing.success).toBe(false);
+    expect(missing.error?.issues[0]?.message).toBe("Password is required for the selected authentication type");
+  });
+
   it("accepts sql-based user updates without username", () => {
     const result = updateCHUserSchema.safeParse({
       sqlQuery: "ALTER USER analytics SETTINGS PROFILE readonly",

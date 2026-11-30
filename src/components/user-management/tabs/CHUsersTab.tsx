@@ -268,9 +268,15 @@ export function CHUsersTab({
     }
   };
 
+  const isPasswordAuthType = (authType: UserForm["authType"]) =>
+    authType === "password" || authType === "bcrypt_password";
+
   const toApiAuthType = (authType: UserForm["authType"]) => {
     if (authType === "password" || authType === "token") {
       return "sha256_password" as const;
+    }
+    if (authType === "bcrypt_password") {
+      return "bcrypt_password" as const;
     }
     if (authType === "ldap") {
       return "ldap" as const;
@@ -376,7 +382,7 @@ export function CHUsersTab({
         return;
       }
 
-      if (form.authType === 'password') {
+      if (isPasswordAuthType(form.authType)) {
         if (form.password !== form.passwordConfirm) {
           showAddError('Passwords do not match');
           return;
@@ -514,6 +520,7 @@ export function CHUsersTab({
     let authType = 'password';
     if (rawAuthType === 'no_password') authType = 'no_password';
     else if (rawAuthType === 'ldap') authType = 'ldap';
+    else if (rawAuthType === 'bcrypt_password') authType = 'bcrypt_password';
     else if (rawAuthType.includes('password')) authType = 'password';
 
     const roleIds = (user.roles || [])
@@ -778,12 +785,13 @@ export function CHUsersTab({
                     <SelectTrigger><SelectValue /></SelectTrigger>
                     <SelectContent>
                       <SelectItem value="password">Password (SHA256)</SelectItem>
+                      <SelectItem value="bcrypt_password">Password (bcrypt)</SelectItem>
                       <SelectItem value="no_password">No Password</SelectItem>
                       <SelectItem value="ldap">LDAP</SelectItem>
                     </SelectContent>
                   </Select>
                 </div>
-                {form.authType === "password" && (
+                {isPasswordAuthType(form.authType) && (
                   <>
                     <div className="grid gap-2">
                       <Label htmlFor="ch-password">Password *</Label>
@@ -922,7 +930,7 @@ export function CHUsersTab({
               className="bg-gray-900 hover:bg-gray-800"
               onClick={handleAdd}
               disabled={addTab === "form"
-                ? (!form.username || !form.cluster || (form.authType === 'password' && (!form.password || form.password !== form.passwordConfirm)))
+                ? (!form.username || !form.cluster || (isPasswordAuthType(form.authType) && (!form.password || form.password !== form.passwordConfirm)))
                 : (!sqlQuery || !form.cluster)}
             >
               Add User
@@ -979,12 +987,13 @@ export function CHUsersTab({
                     <SelectTrigger><SelectValue /></SelectTrigger>
                     <SelectContent>
                       <SelectItem value="password">Password (SHA256)</SelectItem>
+                      <SelectItem value="bcrypt_password">Password (bcrypt)</SelectItem>
                       <SelectItem value="no_password">No Password</SelectItem>
                       <SelectItem value="ldap">LDAP</SelectItem>
                     </SelectContent>
                   </Select>
                 </div>
-                {form.authType === "password" && (
+                {isPasswordAuthType(form.authType) && (
                   <>
                     <div className="grid gap-2">
                       <Label htmlFor="edit-ch-password">New Password (leave empty to keep current)</Label>
