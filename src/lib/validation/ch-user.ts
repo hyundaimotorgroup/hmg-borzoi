@@ -101,6 +101,16 @@ export const updateCHUserSchema = baseCHUserMutationSchema.superRefine((data, ct
   }
 
   if (!data.sqlQuery) {
+    // bcrypt types only reach this schema when authentication is being set or
+    // changed (the UI omits authType otherwise), so a value is always required.
+    if ((data.authType === "bcrypt_password" || data.authType === "bcrypt_hash") && !data.password) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["password"],
+        message: "Password is required for the selected authentication type",
+      });
+    }
+
     validateBcryptHash(data, ctx);
   }
 });

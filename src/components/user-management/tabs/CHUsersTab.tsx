@@ -30,6 +30,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { toast } from "sonner";
 import { createCHUserSchema, updateCHUserSchema } from "@/lib/validation";
 import type { ChUser, Role, Profile, ProfileSetting, ClusterOption } from "../types";
+import { isSwitchingToBcrypt, keepsAuthentication, normalizeAuthType } from "../auth-type";
 
 interface CHUsersTabProps {
   chUsers: ChUser[];
@@ -271,6 +272,8 @@ export function CHUsersTab({
   const isPasswordAuthType = (authType: UserForm["authType"]) =>
     authType === "password" || authType === "bcrypt_password";
 
+  const switchingToBcrypt = !!selectedUser && isSwitchingToBcrypt(selectedUser.authType, form.authType);
+
   const toApiAuthType = (authType: UserForm["authType"]) => {
     if (authType === "password" || authType === "token") {
       return "sha256_password" as const;
@@ -306,10 +309,15 @@ export function CHUsersTab({
       };
     }
 
+    const omitAuthType =
+      variant === "update" &&
+      !!selectedUser &&
+      keepsAuthentication(selectedUser.authType, form.authType, form.password);
+
     return {
       username: form.username,
       password: form.password || undefined,
-      authType: toApiAuthType(form.authType),
+      authType: omitAuthType ? undefined : toApiAuthType(form.authType),
       roles: roleNames,
       profiles: profileNames,
       logicalCluster: logicalClusterName || undefined,
@@ -513,15 +521,7 @@ export function CHUsersTab({
     setEditTab("form");
     setClearEditSqlOnClick(true);
 
-    const rawAuthType = Array.isArray(user.authType)
-      ? user.authType[0] || "password"
-      : (typeof user.authType === 'string' ? user.authType : "password");
-
-    let authType = 'password';
-    if (rawAuthType === 'no_password') authType = 'no_password';
-    else if (rawAuthType === 'ldap') authType = 'ldap';
-    else if (rawAuthType === 'bcrypt_password') authType = 'bcrypt_password';
-    else if (rawAuthType.includes('password')) authType = 'password';
+    const authType = normalizeAuthType(user.authType);
 
     const roleIds = (user.roles || [])
       .map((roleName) => roles.find((r) => r.name === roleName)?.id)
@@ -996,7 +996,9 @@ export function CHUsersTab({
                 {isPasswordAuthType(form.authType) && (
                   <>
                     <div className="grid gap-2">
-                      <Label htmlFor="edit-ch-password">New Password (leave empty to keep current)</Label>
+                      <Label htmlFor="edit-ch-password">
+                        {switchingToBcrypt ? "New Password *" : "New Password (leave empty to keep current)"}
+                      </Label>
                       <Input id="edit-ch-password" type="password" placeholder="Enter new password" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} autoComplete="new-password" />
                     </div>
                     {form.password && (
@@ -1118,7 +1120,9 @@ export function CHUsersTab({
             <Button
               className="bg-gray-900 hover:bg-gray-800"
               onClick={handleEdit}
-              disabled={editTab === "form" ? (!form.username || !form.cluster) : (!sqlQuery || !form.cluster)}
+              disabled={editTab === "form"
+                ? (!form.username || !form.cluster || (switchingToBcrypt && (!form.password || form.password !== form.passwordConfirm)))
+                : (!sqlQuery || !form.cluster)}
             >
               Update User
             </Button>
