@@ -1,4 +1,19 @@
-import { quoteIdentifier, quoteString } from '../utils';
+import { BCRYPT_HASH_PATTERN, quoteIdentifier, quoteString } from '../utils';
+
+export type UserAuthType =
+  | 'plaintext_password'
+  | 'sha256_password'
+  | 'bcrypt_password'
+  | 'bcrypt_hash'
+  | 'no_password'
+  | 'ldap';
+
+function buildIdentifiedClause(authType: UserAuthType, password: string): string {
+  if (authType === 'bcrypt_hash' && !BCRYPT_HASH_PATTERN.test(password)) {
+    throw new Error('bcrypt_hash requires a valid bcrypt hash');
+  }
+  return `IDENTIFIED WITH ${authType} BY ${quoteString(password)}`;
+}
 
 /**
  * DDL queries (retrieve DDL from actual ClickHouse)
@@ -117,7 +132,7 @@ export const UserDDL = {
   createUser: (params: {
     username: string;
     password?: string;
-    authType?: 'plaintext_password' | 'sha256_password' | 'no_password' | 'ldap';
+    authType?: UserAuthType;
     hostPattern?: string;
     defaultRoles?: string[];
     profiles?: string[];
@@ -129,7 +144,7 @@ export const UserDDL = {
     if (authType === 'no_password') {
       authClause = 'NOT IDENTIFIED';
     } else if (password) {
-      authClause = `IDENTIFIED WITH ${authType} BY ${quoteString(password)}`;
+      authClause = buildIdentifiedClause(authType, password);
     } else {
       authClause = 'NOT IDENTIFIED';
     }
@@ -150,7 +165,7 @@ export const UserDDL = {
   alterUser: (params: {
     username: string;
     password?: string;
-    authType?: 'plaintext_password' | 'sha256_password' | 'no_password' | 'ldap';
+    authType?: UserAuthType;
     hostPattern?: string;
     defaultRoles?: string[];
     profiles?: string[];
@@ -161,7 +176,7 @@ export const UserDDL = {
     const clauses: string[] = [];
 
     if (password && authType && authType !== 'no_password') {
-      clauses.push(`IDENTIFIED WITH ${authType} BY ${quoteString(password)}`);
+      clauses.push(buildIdentifiedClause(authType, password));
     } else if (authType === 'no_password') {
       clauses.push('NOT IDENTIFIED');
     }
