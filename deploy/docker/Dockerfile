@@ -61,6 +61,11 @@ CMD ["node", "server.js"]
 # Image for running Prisma migrations. Build with --target migration.
 FROM base AS migration
 RUN apk add --no-cache ca-certificates libc6-compat openssl
+
+# `npx prisma migrate deploy` needs npm here. The npm bundled with the base image
+# ships its own cross-spawn 7.0.6, which image scanners report separately from
+# this project's lockfile, so use a newer npm that no longer bundles it.
+RUN npm install -g npm@12.2.3 && npm cache clean --force
 WORKDIR /app
 
 ENV NODE_ENV=production
