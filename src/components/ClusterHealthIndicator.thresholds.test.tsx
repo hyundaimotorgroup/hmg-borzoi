@@ -9,9 +9,6 @@ describe("ClusterHealthIndicator threshold display", () => {
     vi.unstubAllGlobals();
   });
 
-  // Regression: ISSUE-001 — a value below the threshold appeared to reach it.
-  // Found by /qa on 2026-12-09
-  // Report: .gstack/qa-reports/qa-report-127-0-0-1-2026-12-09.md
   it.each([
     [94.999, 94.99, "80/100", "Warning"],
     [97.999, 97.99, "60/100", "Warning"],

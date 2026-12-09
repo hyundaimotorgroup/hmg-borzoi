@@ -3,24 +3,31 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { credentialCache } from '@/lib/cache/credential-cache';
 import { metricsCache } from '@/lib/cache/metrics-cache';
 import { createClickHouseClient, resolveCredentials, type UnifiedClickHouseClient } from '@/lib/clickhouse';
+import { prisma } from '@/lib/prisma';
 import { getClusterHealth } from './cluster-health.service';
 
 vi.mock('@/lib/clickhouse', () => ({
   createClickHouseClient: vi.fn(),
   resolveCredentials: vi.fn(),
 }));
+vi.mock('@/lib/prisma', () => ({ prisma: { cluster: { findUnique: vi.fn() } } }));
 
 const topology = [
-  { cluster: 'production', shard_num: 1, replica_num: 1, host_name: 'node-1', host_address: '192.0.2.1', port: 9000, is_local: 1 },
-  { cluster: 'production', shard_num: 2, replica_num: 1, host_name: 'node-2', host_address: '192.0.2.2', port: 9000, is_local: 0 },
-  { cluster: 'production', shard_num: 2, replica_num: 2, host_name: 'node-3', host_address: '192.0.2.3', port: 9000, is_local: 0 },
+  { cluster: 'production', shard_num: 1, shard_weight: 1, replica_num: 1, host_name: 'node-1', host_address: '192.0.2.1', port: 9000, is_local: 1 },
+  { cluster: 'production', shard_num: 2, shard_weight: 1, replica_num: 1, host_name: 'node-2', host_address: '192.0.2.2', port: 9000, is_local: 0 },
+  { cluster: 'production', shard_num: 2, shard_weight: 1, replica_num: 2, host_name: 'node-3', host_address: '192.0.2.3', port: 9000, is_local: 0 },
 ];
+const localDefault = { ...topology[0], cluster: 'default', host_name: 'coordinator' };
 
 const hosts = topology.map((row, index) => ({ endpoint: index + 1, host: row.host_name }));
 const healthyResources = hosts.map((host) => ({ ...host, idle: 1, resident: 10, total: 100 }));
 const healthyDisks = hosts.map((host) => ({ ...host, disk: 'default', used: 10 }));
 const noReplicas = hosts.map((host) => ({ ...host, replica_count: '0', lag: null }));
 const denied = new ClickHouseError({ message: 'Not enough privileges', code: '497', type: 'ACCESS_DENIED' });
+const readonly = new ClickHouseError({ message: 'Cannot modify a setting in readonly mode', code: '164', type: 'READONLY' });
+const unavailableTopology = new ClickHouseError({
+  message: 'All attempts to get table structure failed', code: '519', type: 'NO_REMOTE_SHARD_AVAILABLE',
+});
 
 function connect(query: ReturnType<typeof vi.fn>) {
   vi.mocked(createClickHouseClient).mockResolvedValue({
@@ -34,15 +41,26 @@ function refusal(host: string) {
 }
 
 function coordinatorError(...lines: string[]) {
-  return new Response(lines.join('\n') + '\n: While executing Remote. (ALL_CONNECTION_TRIES_FAILED)', {
+  return new Response(shardException(...lines), {
     status: 500,
     headers: { 'X-ClickHouse-Exception-Code': '279' },
   });
 }
 
+function shardException(...lines: string[]) {
+  return [
+    'Code: 279. DB::Exception: All connection tries failed. Log:',
+    '',
+    ...lines,
+    '',
+    ': While executing Remote. (ALL_CONNECTION_TRIES_FAILED) (version 25.8.33.6 (official build))',
+  ].join('\n');
+}
+
 beforeEach(() => {
   vi.resetAllMocks();
   metricsCache.clear();
+  vi.mocked(prisma.cluster.findUnique, { partial: true }).mockResolvedValue({ healthClusterName: null });
   vi.mocked(resolveCredentials).mockResolvedValue({
     clusterUrl: 'http://coordinator.example.test:8123',
     username: 'monitor',
@@ -56,6 +74,88 @@ afterEach(() => {
 });
 
 describe('cluster health collection', () => {
+  it('reports both remote data shards down even though the query-only coordinator is available', async () => {
+    vi.mocked(prisma.cluster.findUnique, { partial: true }).mockResolvedValue({ healthClusterName: 'production' });
+    const query = vi.fn()
+      .mockResolvedValueOnce([localDefault, ...topology.map((row) => ({ ...row, is_local: 0 }))])
+      .mockRejectedValue(unavailableTopology);
+    connect(query);
+    const response = () => new Response([
+      'Code: 519. DB::NetException: All attempts to get table structure failed. Log:',
+      shardException(refusal('node-1')),
+      shardException(refusal('node-2'), refusal('node-3')),
+      '. (NO_REMOTE_SHARD_AVAILABLE) (version 25.8.33.6 (official build))',
+    ].join('\n'), { status: 500, headers: { 'X-ClickHouse-Exception-Code': '519' } });
+    vi.stubGlobal('fetch', vi.fn(response));
+
+    const health = await getClusterHealth('c1', 'u1');
+
+    expect(health).toMatchObject({ status: 'critical', score: null });
+    expect(health.reasons[0]).toEqual({ type: 'outage', shards: [1, 2] });
+    expect(query).toHaveBeenCalledTimes(5);
+    expect(query.mock.calls.slice(1).map(([call]) => call.query_params)).toEqual(Array(4).fill({ cluster: 'production' }));
+  });
+
+  it.each([null, 'missing'])('withholds the score when the monitoring topology %s cannot be selected', async (healthClusterName) => {
+    vi.mocked(prisma.cluster.findUnique, { partial: true }).mockResolvedValue({ healthClusterName });
+    const query = vi.fn().mockResolvedValue([
+      localDefault, ...topology, { ...topology[1], cluster: 'another-distributed-cluster' },
+    ]);
+    connect(query);
+
+    await expect(getClusterHealth('c1', 'u1')).resolves.toMatchObject({
+      status: 'pending', score: null, reasons: [{ type: 'collection', issue: 'topology' }],
+    });
+    expect(query).toHaveBeenCalledTimes(1);
+  });
+
+  it('queries a sole named remote endpoint instead of falling back to the coordinator', async () => {
+    const query = vi.fn()
+      .mockResolvedValueOnce([localDefault, topology[1]])
+      .mockResolvedValueOnce(healthyResources.slice(0, 1))
+      .mockResolvedValueOnce(healthyDisks.slice(0, 1))
+      .mockResolvedValueOnce(noReplicas.slice(0, 1));
+    connect(query);
+
+    await expect(getClusterHealth('c1', 'u1')).resolves.toMatchObject({ status: 'healthy', score: 100 });
+    expect(query.mock.calls.slice(1).every(([call]) =>
+      call.query.includes('clusterAllReplicas') && call.query_params.cluster === 'production')).toBe(true);
+  });
+
+  it('collects a standalone node under its profile without SQL setting overrides', async () => {
+    const query = vi.fn()
+      .mockResolvedValueOnce([localDefault])
+      .mockResolvedValueOnce(healthyResources.slice(0, 1))
+      .mockResolvedValueOnce(healthyDisks.slice(0, 1))
+      .mockResolvedValueOnce(noReplicas.slice(0, 1));
+    connect(query);
+
+    await expect(getClusterHealth('c1', 'u1')).resolves.toMatchObject({ status: 'healthy', score: 100 });
+    expect(query).toHaveBeenCalledTimes(4);
+    expect(query.mock.calls.every(([call]) =>
+      !call.query.includes('SETTINGS') && !call.query.includes('clusterAllReplicas') &&
+      call.abort_signal instanceof AbortSignal)).toBe(true);
+  });
+
+  it('retries readonly distributed metrics with the account profile within the same deadline', async () => {
+    const query = vi.fn(async ({ query: sql }: { query: string }) => {
+      if (sql.includes('FROM system.clusters')) return topology;
+      if (sql.includes('SETTINGS')) throw readonly;
+      if (sql.includes('system.disks')) return healthyDisks;
+      if (sql.includes('AttachedReplicatedTable')) return noReplicas;
+      return healthyResources;
+    });
+    connect(query);
+
+    await expect(getClusterHealth('c1', 'u1')).resolves.toMatchObject({ status: 'healthy', score: 100 });
+    expect(query).toHaveBeenCalledTimes(7);
+    const calls = query.mock.calls.map(([call]) => call as Record<string, unknown>);
+    expect(calls[0].query).not.toContain('SETTINGS');
+    expect(calls.filter((call) => String(call.query).includes('SETTINGS'))).toHaveLength(3);
+    expect(calls[0].abort_signal).toBeInstanceOf(AbortSignal);
+    expect(new Set(calls.map((call) => call.abort_signal)).size).toBe(1);
+  });
+
   it('uses all endpoints for the worst disk and verifies absence of replicas', async () => {
     const query = vi.fn()
       .mockResolvedValueOnce(topology)

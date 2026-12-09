@@ -87,6 +87,7 @@ export function ClusterManagement({ currentUser }: ClusterManagementProps) {
       password: "",
       useTLS: cluster.useTLS,
       environment: cluster.environment,
+      healthClusterName: cluster.healthClusterName ?? "",
     });
     setConnectionTestResult(null);
     setIsEditDialogOpen(true);

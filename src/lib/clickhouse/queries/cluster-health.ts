@@ -1,19 +1,28 @@
-const connectionSettings = 'connect_timeout_with_failover_ms = 500, connections_with_failover_max_tries = 1, receive_timeout = 3, max_execution_time = 5';
-const allowIncomplete = `SETTINGS skip_unavailable_shards = 1, ${connectionSettings}`;
+export const healthConnectionSettings = 'connect_timeout_with_failover_ms = 500, connections_with_failover_max_tries = 1, receive_timeout = 3, max_execution_time = 5';
 
-export const healthTopologyQuery = `
-  SELECT cluster, shard_num, replica_num, host_name, host_address, port, is_local
-  FROM system.clusters
-  ORDER BY cluster, shard_num, replica_num
-  SETTINGS max_execution_time = 5
-`;
+export type ClusterHealthQuery = { sql: string; profileSql?: string };
+
+export const healthTopologyQuery: ClusterHealthQuery = {
+  sql: `
+    SELECT cluster, shard_num, shard_weight, replica_num, host_name, host_address, port, is_local
+    FROM system.clusters
+    ORDER BY cluster, shard_num, replica_num
+  `,
+};
+
+function allowIncomplete(sql: string): ClusterHealthQuery {
+  return {
+    sql: `${sql} SETTINGS skip_unavailable_shards = 1, ${healthConnectionSettings}`,
+    profileSql: sql,
+  };
+}
 
 // clusterAllReplicas assigns a distinct virtual shard number to every endpoint.
 // The view makes each endpoint return a row even when its local table is empty.
-function forHealthEndpoints(distributed: boolean, query: string) {
+function forHealthEndpoints(distributed: boolean, query: string): ClusterHealthQuery {
   return distributed
-    ? `SELECT _shard_num AS endpoint, * FROM clusterAllReplicas({cluster:String}, view(${query})) ${allowIncomplete}`
-    : `SELECT 1 AS endpoint, * FROM (${query}) SETTINGS max_execution_time = 5`;
+    ? allowIncomplete(`SELECT _shard_num AS endpoint, * FROM clusterAllReplicas({cluster:String}, view(${query}))`)
+    : { sql: `SELECT 1 AS endpoint, * FROM (${query})` };
 }
 
 export function healthResourcesQuery(distributed: boolean) {
@@ -59,11 +68,6 @@ export function healthReplicationQuery(distributed: boolean) {
   `);
 }
 
-export const healthEndpointsProbe = `
-  SELECT _shard_num AS endpoint FROM clusterAllReplicas({cluster:String}, system.one) ${allowIncomplete}
-`;
-
-export const healthStrictProbe = `
-  SELECT count() FROM cluster({cluster:String}, system.one)
-  SETTINGS skip_unavailable_shards = 0, ${connectionSettings}
-`;
+export const healthEndpointsProbe = allowIncomplete(
+  'SELECT _shard_num AS endpoint FROM clusterAllReplicas({cluster:String}, system.one)',
+);

@@ -17,6 +17,7 @@ import {
 import {
   Form,
   FormControl,
+  FormDescription,
   FormField,
   FormItem,
   FormLabel,
@@ -113,6 +114,23 @@ export function ClusterFormModal({
                     <FormControl>
                       <Input {...field} id="name" placeholder="Production Cluster" />
                     </FormControl>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+
+              <FormField
+                control={form.control}
+                name="healthClusterName"
+                render={({ field }) => (
+                  <FormItem className="col-span-2">
+                    <FormLabel>ClickHouse Cluster for Health Assessment</FormLabel>
+                    <FormControl>
+                      <Input {...field} value={field.value ?? ""} placeholder="production_cluster" spellCheck={false} />
+                    </FormControl>
+                    <FormDescription>
+                      Enter the exact cluster name from <code>system.clusters</code>. Leave blank to detect it automatically.
+                    </FormDescription>
                     <FormMessage />
                   </FormItem>
                 )}

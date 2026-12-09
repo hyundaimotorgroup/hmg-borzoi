@@ -7,8 +7,8 @@ import {
   healthEndpointsProbe,
   healthReplicationQuery,
   healthResourcesQuery,
-  healthStrictProbe,
   healthTopologyQuery,
+  type ClusterHealthQuery,
 } from '@/lib/clickhouse/queries/cluster-health';
 import {
   CLUSTER_HEALTH_TTL_MS,
@@ -19,19 +19,16 @@ import {
   type HealthCollectionIssue,
   type HealthObservation,
 } from '@/lib/metrics/cluster-health';
+import { prisma } from '@/lib/prisma';
+import {
+  confirmUnavailableShards,
+  isHealthSettingRejection,
+  type HealthTopologyRow as TopologyRow,
+} from './cluster-health-outages';
 
 const CACHE_FIELD = 'clusterHealth';
+const HEALTH_COLLECTION_TIMEOUT_MS = 20_000;
 const pendingHealth = new Map<string, Promise<ClusterHealth>>();
-
-type TopologyRow = {
-  cluster: string;
-  shard_num: number;
-  replica_num: number;
-  host_name: string;
-  host_address: string;
-  port: number;
-  is_local: number;
-};
 
 type EndpointRow = { endpoint: number };
 type HostRow = EndpointRow & { host: string };
@@ -42,35 +39,56 @@ type QueryResult<T> = { rows: T[]; issue?: HealthCollectionIssue };
 
 function classifyQueryError(error: unknown): HealthCollectionIssue {
   if (!(error instanceof ClickHouseError)) return 'connection';
+  // The driver may retain the innermost exception type from a distributed error.
+  if (error.code === '279' || error.code === '519') return 'connection';
   const type = error.type ?? '';
   if (['ACCESS_DENIED', 'AUTHENTICATION_FAILED', 'UNKNOWN_USER', 'WRONG_PASSWORD'].includes(type)) {
     return 'permission';
   }
-  if (['NETWORK_ERROR', 'SOCKET_TIMEOUT', 'ALL_CONNECTION_TRIES_FAILED'].includes(type)) {
+  if (['NETWORK_ERROR', 'SOCKET_TIMEOUT', 'ALL_CONNECTION_TRIES_FAILED', 'NO_REMOTE_SHARD_AVAILABLE'].includes(type)) {
     return 'connection';
   }
   return 'query';
 }
 
-async function read<T>(client: UnifiedClickHouseClient, query: string, cluster?: string): Promise<QueryResult<T>> {
+async function read<T>(
+  client: UnifiedClickHouseClient,
+  signal: AbortSignal,
+  query: ClusterHealthQuery,
+  cluster?: string,
+): Promise<QueryResult<T>> {
+  const run = (sql: string) => client.query<T>({
+    query: sql,
+    query_params: cluster === undefined ? undefined : { cluster },
+    clickhouse_settings: { wait_end_of_query: 1 },
+    abort_signal: signal,
+  });
   try {
-    const rows = await client.query<T>({
-      query,
-      query_params: cluster ? { cluster } : undefined,
-      clickhouse_settings: { wait_end_of_query: 1 },
+    signal.throwIfAborted();
+    const rows = await run(query.sql).catch((error: unknown) => {
+      if (!signal.aborted && query.profileSql && error instanceof ClickHouseError &&
+          isHealthSettingRejection(error.type ?? '')) {
+        return run(query.profileSql);
+      }
+      throw error;
     });
+    signal.throwIfAborted();
     return { rows };
   } catch (error) {
-    return { rows: [], issue: classifyQueryError(error) };
+    return { rows: [], issue: signal.aborted ? 'timeout' : classifyQueryError(error) };
   }
 }
 
-function selectTopology(rows: TopologyRow[]): TopologyRow[] | null {
+function selectTopology(rows: TopologyRow[], configuredName: string | null): TopologyRow[] | null {
   const clusters = groupBy(rows, (row) => row.cluster);
-  const local = [...clusters.values()].filter((replicas) => replicas.some((row) => row.is_local === 1));
-  // Prefer the widest topology containing the configured coordinator. The query sorts
-  // cluster names for a stable tie-break, including servers with a built-in single-node cluster.
-  return local.sort((a, b) => b.length - a.length)[0] ?? (rows.length === 0 ? [] : null);
+  if (configuredName !== null) return clusters.get(configuredName) ?? null;
+
+  const localDefault = clusters.get('default');
+  if (clusters.size > 1 && localDefault?.length === 1 && localDefault[0].is_local === 1) {
+    clusters.delete('default');
+  }
+  if (clusters.size > 1) return null;
+  return clusters.values().next().value ?? [];
 }
 
 function groupBy<Key>(rows: TopologyRow[], keyOf: (row: TopologyRow) => Key): Map<Key, TopologyRow[]> {
@@ -182,59 +200,32 @@ function getReplication(result: QueryResult<ReplicaRow>, expected: number): {
   };
 }
 
-function addressWithPort(host: string, port: number): string {
-  return host.includes(':') && !host.startsWith('[') ? `[${host}]:${port}` : `${host}:${port}`;
-}
-
-async function confirmUnavailableShards(
+async function findUnavailableShards(
   client: UnifiedClickHouseClient,
   clusterId: string,
   userId: string,
   topology: TopologyRow[],
+  topologyEndpoints: TopologyRow[][],
+  signal: AbortSignal,
 ): Promise<number[]> {
   const cluster = topology[0].cluster;
-  const reachable = await read<EndpointRow>(client, healthEndpointsProbe, cluster);
-  if (reachable.issue) return [];
-
-  const live = endpoints(reachable, topology.length);
-  const reachableShards = new Set(topology.filter((_, index) => live.has(index + 1)).map((row) => row.shard_num));
-  const unavailableShards = groupBy(
-    topology.filter((row) => !reachableShards.has(row.shard_num)),
-    (row) => row.shard_num,
-  );
-  if (!unavailableShards.size) return [];
+  const reachable = await read<EndpointRow>(client, signal, healthEndpointsProbe, cluster);
+  // An entirely remote topology can fail during table structure discovery (519).
+  // In that case use the configured membership and look for explicit refusals.
+  if (reachable.issue && reachable.issue !== 'connection') return [];
+  const live = endpoints(reachable, topologyEndpoints.length);
+  const candidates = new Set(topology.map((row) => row.shard_num));
+  for (const [index, replicas] of topologyEndpoints.entries()) {
+    if (live.has(index + 1)) {
+      for (const replica of replicas) candidates.delete(replica.shard_num);
+    }
+  }
+  if (!candidates.size || signal.aborted) return [];
 
   try {
     const credential = credentialCache.get(userId, clusterId) ?? await resolveCredentials(clusterId, userId);
     if (!credential) return [];
-    const url = new URL(credential.clusterUrl);
-    url.searchParams.set('param_cluster', cluster);
-    url.searchParams.set('wait_end_of_query', '1');
-    const authorization = 'Basic ' + Buffer.from(`${credential.username}:${credential.password}`, 'utf8').toString('base64');
-    // The standard client retains only the last nested exception. Read the coordinator's
-    // error directly here to verify that every member of the affected shard refused a connection.
-    const response = await fetch(url, {
-      method: 'POST',
-      body: healthStrictProbe,
-      cache: 'no-store',
-      headers: { Authorization: authorization },
-      redirect: 'error',
-      signal: AbortSignal.timeout(7000),
-    });
-    if (response.headers.get('X-ClickHouse-Exception-Code') !== '279') {
-      await response.body?.cancel();
-      return [];
-    }
-    const message = await response.text();
-    if (!message.includes('(ALL_CONNECTION_TRIES_FAILED)')) return [];
-    const refused = new Set(Array.from(
-      message.matchAll(/^Code: 210\. DB::NetException: Connection refused \(([^)\r\n]+)\)\. \(NETWORK_ERROR\)/gm),
-      (match) => match[1],
-    ));
-    return [...unavailableShards]
-      .filter(([, replicas]) => replicas.every((row) =>
-        [row.host_name, row.host_address].some((host) => host && refused.has(addressWithPort(host, row.port)))))
-      .map(([shard]) => shard);
+    return await confirmUnavailableShards(credential, topology, [...candidates], signal);
   } catch {
     return [];
   }
@@ -245,15 +236,18 @@ async function collectHealth(
   clusterId: string,
   userId: string,
   topology: TopologyRow[],
+  signal: AbortSignal,
 ): Promise<ClusterHealthSnapshot> {
   const observedAt = Date.now();
-  const distributed = topology.length > 1;
+  const distributed = topology.length > 1 || (topology.length === 1 && topology[0].is_local !== 1);
   const cluster = distributed ? topology[0].cluster : undefined;
-  const expected = distributed ? topology.length : 1;
+  // clusterAllReplicas numbers virtual shards in replica order, deduplicating host/port.
+  const topologyEndpoints = [...groupBy(topology, (row) => JSON.stringify([row.host_name, row.port])).values()];
+  const expected = distributed ? topologyEndpoints.length : 1;
   const [resources, disks, replicas] = await Promise.all([
-    read<ResourcesRow>(client, healthResourcesQuery(distributed), cluster),
-    read<DiskRow>(client, healthDisksQuery(distributed), cluster),
-    read<ReplicaRow>(client, healthReplicationQuery(distributed), cluster),
+    read<ResourcesRow>(client, signal, healthResourcesQuery(distributed), cluster),
+    read<DiskRow>(client, signal, healthDisksQuery(distributed), cluster),
+    read<ReplicaRow>(client, signal, healthReplicationQuery(distributed), cluster),
   ]);
   const incomplete = [resources, disks, replicas].some((result) => !hasFullCoverage<EndpointRow>(result, expected));
   const disk = getDisk(disks, expected);
@@ -261,7 +255,7 @@ async function collectHealth(
   let collectionIssue: HealthCollectionIssue | undefined = disk.missingDisk || replication.missingLag ? 'missing' : undefined;
   if (incomplete) collectionIssue = resources.issue ?? disks.issue ?? replicas.issue ?? 'topology';
   const unavailableShards = distributed && incomplete
-    ? await confirmUnavailableShards(client, clusterId, userId, topology)
+    ? await findUnavailableShards(client, clusterId, userId, topology, topologyEndpoints, signal)
     : [];
   return {
     observedAt,
@@ -277,13 +271,18 @@ async function collectHealth(
 
 export async function getClusterHealth(clusterId: string, userId: string, refresh = false): Promise<ClusterHealth> {
   const generation = credentialCache.generation;
+  const signal = AbortSignal.timeout(HEALTH_COLLECTION_TIMEOUT_MS);
   const client = await createClickHouseClient(clusterId, userId);
   if (!client) return pendingClusterHealth('connection');
 
   try {
-    const result = await read<TopologyRow>(client, healthTopologyQuery);
+    const [result, configuredCluster] = await Promise.all([
+      read<TopologyRow>(client, signal, healthTopologyQuery),
+      prisma.cluster.findUnique({ where: { id: clusterId }, select: { healthClusterName: true } }),
+    ]);
     if (result.issue) return pendingClusterHealth(result.issue);
-    const topology = selectTopology(result.rows);
+    if (!configuredCluster) return pendingClusterHealth('topology');
+    const topology = selectTopology(result.rows, configuredCluster.healthClusterName);
     if (!topology) return pendingClusterHealth('topology');
     if (credentialCache.generation !== generation) return pendingClusterHealth('permission');
 
@@ -296,7 +295,7 @@ export async function getClusterHealth(clusterId: string, userId: string, refres
     const pending = pendingHealth.get(scope);
     if (pending) return await pending;
     const request = (async () => {
-      const snapshot = await collectHealth(client, clusterId, userId, topology);
+      const snapshot = await collectHealth(client, clusterId, userId, topology, signal);
       if (credentialCache.generation !== generation) return pendingClusterHealth('permission');
       const health = evaluateClusterHealth(snapshot, Date.now());
       if (health.observedAt !== null) metricsCache.set(scope, CACHE_FIELD, health, CLUSTER_HEALTH_TTL_MS / 1000);

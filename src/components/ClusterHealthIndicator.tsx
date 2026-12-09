@@ -63,11 +63,35 @@ function formatReason(reason: ClusterHealthReason) {
 }
 
 function useClusterHealth(clusterId: string, refreshKey: number) {
-  const [health, setHealth] = useState<ClusterHealth | null>(null);
+  const [observation, setObservation] = useState<{
+    clusterId: string;
+    health: ClusterHealth;
+    expiresAt: number | null;
+  } | null>(null);
+  const displayed = observation?.clusterId === clusterId ? observation : null;
+
+  useEffect(() => {
+    if (displayed?.expiresAt == null) return;
+    const { expiresAt } = displayed;
+
+    function expire() {
+      if (performance.now() < expiresAt) return;
+      setObservation((latest) => latest && latest === displayed
+        ? { ...latest, health: pendingClusterHealth("stale"), expiresAt: null }
+        : latest);
+    }
+
+    const timer = window.setTimeout(expire, Math.ceil(expiresAt - performance.now()));
+    document.addEventListener("visibilitychange", expire);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", expire);
+    };
+  }, [displayed]);
 
   useEffect(() => {
     const controller = new AbortController();
-    let timer: ReturnType<typeof setTimeout>;
+    let timer: number;
     let nextCheck = 0;
     let running = false;
 
@@ -75,12 +99,10 @@ function useClusterHealth(clusterId: string, refreshKey: number) {
       if (controller.signal.aborted || running) return;
       if (!force && document.visibilityState === "hidden") return;
       running = true;
-      if (nextCheck && performance.now() >= nextCheck) {
-        setHealth((previous) => previous?.observedAt != null ? pendingClusterHealth("stale") : previous);
-      }
 
+      const startedAt = performance.now();
       let result: ClusterHealth;
-      let validForMs = CLUSTER_HEALTH_TTL_MS;
+      let responseDeadline: number | undefined;
       let timedOut = false;
       const request = new AbortController();
       const abortRequest = () => request.abort();
@@ -100,9 +122,10 @@ function useClusterHealth(clusterId: string, refreshKey: number) {
         } else if (!response.ok) {
           result = pendingClusterHealth("query");
         } else {
-          const assessment = await response.json() as ClusterHealthResponse;
+          const { validForMs, ...assessment } = await response.json() as ClusterHealthResponse;
           result = assessment;
-          validForMs = assessment.validForMs;
+          // Using the request start accounts for transit and body parsing without comparing clocks.
+          responseDeadline = startedAt + validForMs;
         }
       } catch {
         result = pendingClusterHealth(timedOut ? "timeout" : "connection");
@@ -114,10 +137,20 @@ function useClusterHealth(clusterId: string, refreshKey: number) {
       if (controller.signal.aborted) return;
 
       const now = performance.now();
-      nextCheck = now + validForMs;
-      setHealth(nextCheck <= now ? pendingClusterHealth("stale") : result);
+      const remaining = responseDeadline === undefined
+        ? CLUSTER_HEALTH_TTL_MS
+        : Math.min(CLUSTER_HEALTH_TTL_MS, responseDeadline - now);
+      const fresh = remaining > 0;
+      setObservation({
+        clusterId,
+        health: fresh ? result : pendingClusterHealth("stale"),
+        expiresAt: fresh && result.observedAt != null ? now + remaining : null,
+      });
+
+      const pollDelay = fresh ? Math.max(1_000, Math.ceil(remaining)) : 1_000;
+      nextCheck = now + pollDelay;
       window.clearTimeout(timer);
-      timer = setTimeout(refresh, Math.min(CLUSTER_HEALTH_TTL_MS, Math.max(1000, nextCheck - now)));
+      timer = window.setTimeout(() => void refresh(), pollDelay);
     }
 
     function refreshOnReturn() {
@@ -133,7 +166,7 @@ function useClusterHealth(clusterId: string, refreshKey: number) {
     };
   }, [clusterId, refreshKey]);
 
-  return health;
+  return displayed?.health ?? null;
 }
 
 function Assessment({ health }: { health: ClusterHealth | null }) {

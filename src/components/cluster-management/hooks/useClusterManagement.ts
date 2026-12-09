@@ -24,6 +24,7 @@ export interface ApiClusterRaw {
   password?: string;
   useTLS?: boolean;
   environment: 'dev' | 'staging' | 'prod';
+  healthClusterName?: string | null;
   version?: string;
   nodes?: number;
   uptime?: string;
@@ -87,7 +88,7 @@ export function useClusterManagement() {
     let formattedClusters: Cluster[] = [];
 
     try {
-      const response = await fetch('/api/clusters', { signal });
+      const response = await fetch('/api/clusters', { signal, cache: 'no-store' });
       if (response.ok) {
         const data: ApiClusterRaw[] = await response.json();
         formattedClusters = data.map((cluster) => ({
@@ -100,6 +101,7 @@ export function useClusterManagement() {
           password: cluster.password ?? '',
           useTLS: cluster.useTLS ?? false,
           environment: cluster.environment,
+          healthClusterName: cluster.healthClusterName,
           nodes: cluster.nodes ?? 0,
           version: cluster.version ?? 'N/A',
           uptime: cluster.uptime,
@@ -191,6 +193,7 @@ export function useClusterManagement() {
       username: formData.username,
       useTLS: formData.useTLS,
       environment: formData.environment,
+      healthClusterName: formData.healthClusterName,
     };
     if (formData.password) {
       body.password = formData.password;

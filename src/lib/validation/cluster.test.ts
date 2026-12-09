@@ -5,6 +5,7 @@ import {
   clusterCredentialTestSchema,
   clusterConnectionTestSchema,
   createClusterSchema,
+  defaultClusterFormValues,
   updateClusterSchema,
 } from "./cluster";
 
@@ -66,6 +67,35 @@ describe("cluster validation", () => {
     });
 
     expect(result.success).toBe(true);
+  });
+
+  it("accepts the exact ClickHouse topology name for health assessment", () => {
+    const payload = {
+      ...defaultClusterFormValues,
+      name: "Prod Cluster",
+      host: "clickhouse.example.com",
+      username: "monitor",
+      password: "secret",
+      healthClusterName: "  Prod_Data.eu  ",
+    };
+
+    const form = buildClusterFormSchema(false).parse(payload);
+    expect(createClusterSchema.parse(form).healthClusterName).toBe("Prod_Data.eu");
+  });
+
+  it("distinguishes clearing the health topology from omitting it in an update", () => {
+    const payload = {
+      name: "Prod Cluster",
+      host: "clickhouse.example.com",
+      port: 8123,
+      protocol: "http",
+      username: "monitor",
+      environment: "prod",
+    };
+
+    expect(updateClusterSchema.parse(payload).healthClusterName).toBeUndefined();
+    expect(updateClusterSchema.parse({ ...payload, healthClusterName: " " }).healthClusterName).toBeNull();
+    expect(updateClusterSchema.parse({ ...payload, healthClusterName: null }).healthClusterName).toBeNull();
   });
 
   it("requires credentials for connection tests", () => {
