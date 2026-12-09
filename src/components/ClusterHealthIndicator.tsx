@@ -34,8 +34,10 @@ const issueLabels: Record<HealthCollectionIssue, string> = {
   missing: "A required measurement is unavailable",
   stale: "Latest observation expired",
   query: "Could not collect cluster health",
+  timeout: "Cluster health request timed out",
 };
 
+const HEALTH_REQUEST_TIMEOUT_MS = 25_000;
 const formatNumber = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
 const formatMeasurement = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2, roundingMode: "floor" });
 
@@ -79,10 +81,18 @@ function useClusterHealth(clusterId: string, refreshKey: number) {
 
       let result: ClusterHealth;
       let validForMs = CLUSTER_HEALTH_TTL_MS;
+      let timedOut = false;
+      const request = new AbortController();
+      const abortRequest = () => request.abort();
+      controller.signal.addEventListener("abort", abortRequest, { once: true });
+      const timeout = window.setTimeout(() => {
+        timedOut = true;
+        abortRequest();
+      }, HEALTH_REQUEST_TIMEOUT_MS);
       try {
         const suffix = force ? "?refresh=1" : "";
         const response = await fetch("/api/clusters/" + encodeURIComponent(clusterId) + "/health" + suffix, {
-          signal: controller.signal,
+          signal: request.signal,
           cache: "no-store",
         });
         if (response.status === 401 || response.status === 403) {
@@ -95,8 +105,10 @@ function useClusterHealth(clusterId: string, refreshKey: number) {
           validForMs = assessment.validForMs;
         }
       } catch {
-        result = pendingClusterHealth("connection");
+        result = pendingClusterHealth(timedOut ? "timeout" : "connection");
       } finally {
+        window.clearTimeout(timeout);
+        controller.signal.removeEventListener("abort", abortRequest);
         running = false;
       }
       if (controller.signal.aborted) return;
