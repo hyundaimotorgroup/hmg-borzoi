@@ -203,15 +203,16 @@ export function DashboardOverview({ currentUser }: { currentUser: string }) {
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
           {phase1Loading
             ? [0, 1, 2].map(i => (
-                <div key={i} style={{ height: 240 }}>
+                <div key={i} className="min-h-64">
                   <ClusterCardSkeleton />
                 </div>
               ))
             : clusters.map(cluster => (
-                <div key={cluster.id} style={{ height: 240 }}>
+                <div key={cluster.id} className="min-w-0">
                   <ClusterCard
                     cluster={cluster}
                     metrics={metricsMap[cluster.id] ?? "loading"}
+                    refreshKey={retryKey}
                   />
                 </div>
               ))
