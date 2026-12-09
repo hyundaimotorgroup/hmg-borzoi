@@ -37,9 +37,10 @@ const issueLabels: Record<HealthCollectionIssue, string> = {
 };
 
 const formatNumber = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
+const formatMeasurement = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2, roundingMode: "floor" });
 
 function formatMetricValue(metric: HealthMetric, value: number) {
-  return formatNumber.format(value) + (metric === "replicationLag" ? " s" : "%");
+  return formatMeasurement.format(value) + (metric === "replicationLag" ? " s" : "%");
 }
 
 function formatReason(reason: ClusterHealthReason) {
