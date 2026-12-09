@@ -76,6 +76,20 @@ describe('cluster health collection', () => {
     ]);
   });
 
+  it.each([[10, 'pending'], [98, 'critical']])('withholds the score for missing disk telemetry with another disk at %s%%', async (used, status) => {
+    connect(vi.fn()
+      .mockResolvedValueOnce(topology)
+      .mockResolvedValueOnce(healthyResources)
+      .mockResolvedValueOnce([
+        healthyDisks[0], { ...healthyDisks[1], disk: null, used: null }, { ...healthyDisks[2], used },
+      ])
+      .mockResolvedValueOnce(noReplicas));
+
+    const result = await getClusterHealth('c1', 'u1');
+    expect(result).toMatchObject({ status, score: null });
+    expect(result.reasons).toContainEqual({ type: 'collection', issue: 'missing' });
+  });
+
   it('reports the shard outage when every replica is missing and the coordinator confirms refusals', async () => {
     connect(vi.fn()
       .mockResolvedValueOnce(topology)
@@ -83,11 +97,17 @@ describe('cluster health collection', () => {
       .mockResolvedValueOnce(healthyDisks.slice(0, 1))
       .mockResolvedValueOnce(noReplicas.slice(0, 1))
       .mockResolvedValueOnce([{ endpoint: 1 }]));
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(coordinatorError(refusal('node-2'), refusal('192.0.2.3'))));
+    vi.mocked(resolveCredentials).mockResolvedValue({
+      clusterUrl: 'http://coordinator.example.test:8123', username: 'monitor', password: '테스트',
+    });
+    const probe = vi.fn<typeof fetch>().mockResolvedValue(coordinatorError(refusal('node-2'), refusal('192.0.2.3')));
+    vi.stubGlobal('fetch', probe);
 
     const result = await getClusterHealth('c1', 'u1');
     expect(result).toMatchObject({ status: 'critical', score: null });
     expect(result.reasons[0]).toEqual({ type: 'outage', shards: [2] });
+    const authorization = new Headers(probe.mock.calls[0][1]?.headers).get('Authorization');
+    expect(Buffer.from(authorization?.slice(6) ?? '', 'base64').toString('utf8')).toBe('monitor:테스트');
   });
 
   it('defers when some replicas are absent and the coordinator reports an authentication failure', async () => {

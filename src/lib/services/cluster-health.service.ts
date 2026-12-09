@@ -136,16 +136,24 @@ function getResources(result: QueryResult<ResourcesRow>, expected: number) {
   return { cpu, memory };
 }
 
-function getDisk(result: QueryResult<DiskRow>, expected: number): HealthObservation {
+function getDisk(result: QueryResult<DiskRow>, expected: number): {
+  observation: HealthObservation;
+  missingDisk: boolean;
+} {
   let worst: (Pick<DiskRow, 'host'> & { disk: string; value: number }) | undefined;
+  const observedEndpoints = new Set<number>();
   for (const row of result.rows) {
     const value = readNumber(row.used);
     if (Number.isInteger(row.endpoint) && row.endpoint >= 1 && row.endpoint <= expected &&
         row.disk && value !== null && value <= 100) {
+      observedEndpoints.add(row.endpoint);
       if (!worst || value > worst.value) worst = { value, host: row.host, disk: row.disk };
     }
   }
-  return worst ? { state: 'observed', ...worst } : unavailable(result.issue);
+  return {
+    observation: worst ? { state: 'observed', ...worst } : unavailable(result.issue),
+    missingDisk: observedEndpoints.size !== expected,
+  };
 }
 
 function getReplication(result: QueryResult<ReplicaRow>, expected: number): {
@@ -202,13 +210,14 @@ async function confirmUnavailableShards(
     const url = new URL(credential.clusterUrl);
     url.searchParams.set('param_cluster', cluster);
     url.searchParams.set('wait_end_of_query', '1');
+    const authorization = 'Basic ' + Buffer.from(`${credential.username}:${credential.password}`, 'utf8').toString('base64');
     // The standard client retains only the last nested exception. Read the coordinator's
     // error directly here to verify that every member of the affected shard refused a connection.
     const response = await fetch(url, {
       method: 'POST',
       body: healthStrictProbe,
       cache: 'no-store',
-      headers: { 'X-ClickHouse-User': credential.username, 'X-ClickHouse-Key': credential.password },
+      headers: { Authorization: authorization },
       redirect: 'error',
       signal: AbortSignal.timeout(7000),
     });
@@ -247,8 +256,9 @@ async function collectHealth(
     read<ReplicaRow>(client, healthReplicationQuery(distributed), cluster),
   ]);
   const incomplete = [resources, disks, replicas].some((result) => !hasFullCoverage<EndpointRow>(result, expected));
+  const disk = getDisk(disks, expected);
   const replication = getReplication(replicas, expected);
-  let collectionIssue: HealthCollectionIssue | undefined = replication.missingLag ? 'missing' : undefined;
+  let collectionIssue: HealthCollectionIssue | undefined = disk.missingDisk || replication.missingLag ? 'missing' : undefined;
   if (incomplete) collectionIssue = resources.issue ?? disks.issue ?? replicas.issue ?? 'topology';
   const unavailableShards = distributed && incomplete
     ? await confirmUnavailableShards(client, clusterId, userId, topology)
@@ -259,7 +269,7 @@ async function collectHealth(
     unavailableShards,
     metrics: {
       ...getResources(resources, expected),
-      disk: getDisk(disks, expected),
+      disk: disk.observation,
       replicationLag: replication.observation,
     },
   };
