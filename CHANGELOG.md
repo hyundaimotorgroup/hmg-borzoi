@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ### Added
 
+- Cluster health scores and Healthy, Warning, or Critical ratings on dashboard cards and cluster detail, with the reasons for each assessment
 - Resizable Table Explorer in Query Editor and Databases, with keyboard controls and separately remembered widths
 - Helm chart (`deploy/helm/hmg-borzoi`) for Kubernetes deployment, with optional Ingress and in-cluster PostgreSQL
 

@@ -3,8 +3,8 @@
 import Link from "next/link";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Server, Cpu, Database, Activity, Terminal, HardDrive, Clock } from "lucide-react";
-import { CheckCircle, AlertCircle, Loader2 } from "lucide-react";
+import { Activity, AlertCircle, Clock, Cpu, Database, HardDrive, Server, Terminal } from "lucide-react";
+import { ClusterHealthIndicator } from "@/components/ClusterHealthIndicator";
 
 export interface ClusterMetricsData {
   qps: number;
@@ -22,6 +22,7 @@ export type MetricsState = ClusterMetricsData | 'loading' | 'error';
 interface ClusterCardProps {
   cluster: { id: string; name: string };
   metrics: MetricsState;
+  refreshKey?: number;
 }
 
 function MetricValue({ value, loading, className }: { value: React.ReactNode; loading: boolean; className?: string }) {
@@ -38,7 +39,7 @@ function ProgressBar({ percent, colorClass, loading }: { percent: number; colorC
   );
 }
 
-export function ClusterCard({ cluster, metrics }: ClusterCardProps) {
+export function ClusterCard({ cluster, metrics, refreshKey }: ClusterCardProps) {
   const isLoading = metrics === 'loading';
   const isError = metrics === 'error';
   const data = !isLoading && !isError ? metrics : null;
@@ -60,29 +61,11 @@ export function ClusterCard({ cluster, metrics }: ClusterCardProps) {
   } : null;
 
   return (
-    <Link href={`/cluster/${cluster.id}`}>
-      <Card className="h-full flex flex-col overflow-hidden hover:shadow-lg transition-[box-shadow] duration-200 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gray-900 dark:focus-visible:ring-slate-400 rounded-lg">
-        <CardHeader className="pb-3">
-          <div className="flex items-center justify-between">
-            <CardTitle className="text-base font-normal">{cluster.name.replace(' Cluster', '')}</CardTitle>
-            {isLoading ? (
-              <span className="px-2 py-1 rounded-full text-xs flex items-center gap-1 border bg-gray-100 text-gray-700 border-gray-200">
-                <Loader2 className="w-3 h-3 animate-spin" aria-hidden="true" />
-                Loading...
-              </span>
-            ) : (
-              <span className={`px-2 py-1 rounded-full text-xs flex items-center gap-1 border ${
-                isError
-                  ? 'bg-yellow-100 text-yellow-800 border-yellow-200'
-                  : 'bg-green-100 text-green-800 border-green-200'
-              }`}>
-                {isError
-                  ? <AlertCircle className="w-3 h-3" aria-hidden="true" />
-                  : <CheckCircle className="w-3 h-3" aria-hidden="true" />}
-                {isError ? 'degraded' : 'healthy'}
-              </span>
-            )}
-          </div>
+    <Link href={`/cluster/${cluster.id}`} className="block h-full rounded-lg">
+      <Card className="h-full min-h-64 gap-4 overflow-hidden rounded-lg hover:shadow-lg transition-[box-shadow] duration-200">
+        <CardHeader className="gap-2">
+          <CardTitle className="break-words text-base font-normal">{cluster.name.replace(' Cluster', '')}</CardTitle>
+          <ClusterHealthIndicator clusterId={cluster.id} refreshKey={refreshKey} compact />
         </CardHeader>
         <CardContent className="space-y-3 flex-1">
           {isError && (

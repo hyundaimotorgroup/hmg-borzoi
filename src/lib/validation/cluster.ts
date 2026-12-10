@@ -9,6 +9,11 @@ const nameSchema = z
   .min(1, "Cluster name is required.")
   .max(100, "Cluster name must be 100 characters or fewer.");
 
+const healthClusterNameSchema = z
+  .string()
+  .trim()
+  .max(255, "ClickHouse cluster name must be 255 characters or fewer.");
+
 const HOST_CHARSET_PATTERN = /^[a-zA-Z0-9.:-]+$/;
 
 const hostSchema = z
@@ -56,6 +61,7 @@ const clusterSchemaBase = z.object({
   username: usernameSchema,
   useTLS: z.boolean().default(false),
   environment: clusterEnvironmentSchema,
+  healthClusterName: healthClusterNameSchema.transform((name) => name === "" ? null : name).nullable().optional(),
 });
 
 const clusterFormSchemaBase = z.object({
@@ -66,6 +72,7 @@ const clusterFormSchemaBase = z.object({
   username: usernameSchema,
   useTLS: z.boolean(),
   environment: clusterEnvironmentSchema,
+  healthClusterName: healthClusterNameSchema.optional(),
 });
 
 export const createClusterSchema = clusterSchemaBase.extend({
@@ -110,4 +117,5 @@ export const defaultClusterFormValues: ClusterFormValues = {
   password: "",
   useTLS: false,
   environment: "dev",
+  healthClusterName: "",
 };

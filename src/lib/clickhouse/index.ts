@@ -24,6 +24,7 @@ export interface UnifiedClickHouseClient {
     query: string;
     query_params?: Record<string, unknown>;
     clickhouse_settings?: ClickHouseSettings;
+    abort_signal?: AbortSignal;
   }): Promise<T[]>;
   queryWithMeta(params: { query: string; clickhouse_settings?: ClickHouseSettings }): Promise<QueryWithMetaResult>;
   queryLines(params: { query: string }): Promise<string[]>;
@@ -55,12 +56,14 @@ function wrapHttpClient(client: HttpClickHouseClient): UnifiedClickHouseClient {
       query,
       query_params,
       clickhouse_settings,
+      abort_signal,
     }: {
       query: string;
       query_params?: Record<string, unknown>;
       clickhouse_settings?: ClickHouseSettings;
+      abort_signal?: AbortSignal;
     }): Promise<T[]> {
-      const resultSet = await client.query({ query, query_params, clickhouse_settings, format: 'JSONEachRow' });
+      const resultSet = await client.query({ query, query_params, clickhouse_settings, abort_signal, format: 'JSONEachRow' });
       return resultSet.json<T>();
     },
     async queryWithMeta({

@@ -31,6 +31,7 @@ type PrismaCluster = {
   useTLS: boolean;
   environment: string;
   version: string | null;
+  healthClusterName: string | null;
   createdAt: Date;
   updatedAt: Date;
 };
@@ -130,6 +131,7 @@ export interface Cluster {
   password: string;
   useTLS: boolean;
   environment: "dev" | "staging" | "prod";
+  healthClusterName?: string | null;
   status?: "healthy" | "degraded" | "unreachable";
   nodes?: number;
   version?: string;
@@ -255,6 +257,7 @@ function convertPrismaCluster(cluster: PrismaCluster): Cluster {
     useTLS: cluster.useTLS,
     environment: cluster.environment as "dev" | "staging" | "prod",
     version: cluster.version || undefined,
+    healthClusterName: cluster.healthClusterName,
     createdAt: format(cluster.createdAt, 'yyyy-MM-dd'),
   };
 }
@@ -679,6 +682,7 @@ export async function createCluster(
           useTLS: data.useTLS,
           environment: data.environment,
           version: data.version,
+          healthClusterName: data.healthClusterName,
         },
       });
       logger.debug('[createCluster] Cluster created:', newCluster.id);
@@ -725,6 +729,7 @@ export async function updateCluster(id: string, data: Partial<Cluster>): Promise
       useTLS: data.useTLS,
       environment: data.environment,
       version: data.version,
+      healthClusterName: data.healthClusterName,
     };
 
     const passwordChanged = !!data.password && data.password !== '********';

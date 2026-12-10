@@ -15,6 +15,7 @@ import { StorageTab } from "@/components/cluster-detail/tabs/storage/Tab";
 import { OperationsTab } from "@/components/cluster-detail/tabs/operations/Tab";
 import { HealthTab } from "@/components/cluster-detail/tabs/health/Tab";
 import { ErrorBoundary } from "@/components/ui/error-boundary";
+import { ClusterHealthIndicator } from "@/components/ClusterHealthIndicator";
 import type { ClusterWithMetrics } from "@/lib/services/cluster.service";
 import {
   buildNodeListFromNodeDetails,
@@ -56,7 +57,7 @@ interface ClusterDetailProps {
   currentUser: string;
 }
 
-export function ClusterDetail({ clusterId, onBack, currentUser: _currentUser }: ClusterDetailProps) {
+export function ClusterDetail({ clusterId, onBack, currentUser }: ClusterDetailProps) {
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const activeTabFromUrl = getClusterDetailTabFromSearchParams(searchParams);
@@ -419,6 +420,8 @@ export function ClusterDetail({ clusterId, onBack, currentUser: _currentUser }: 
           </div>
         </div>
       </div>
+
+      {cluster && <ClusterHealthIndicator key={currentUser + ":" + clusterId} clusterId={clusterId} />}
 
       {/* Tabs */}
       <Tabs value={activeTab} onValueChange={handleTabChange} className="space-y-3">
