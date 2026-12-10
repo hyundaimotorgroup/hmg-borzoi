@@ -31,6 +31,7 @@ const issueLabels: Record<HealthCollectionIssue, string> = {
   permission: "Monitoring permission denied",
   connection: "Could not connect to ClickHouse",
   topology: "Incomplete cluster coverage",
+  "topology-selection": "Set the ClickHouse cluster in connection settings",
   missing: "A required measurement is unavailable",
   stale: "Latest observation expired",
   query: "Could not collect cluster health",

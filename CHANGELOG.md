@@ -12,6 +12,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 - Resizable Table Explorer in Query Editor and Databases, with keyboard controls and separately remembered widths
 - Helm chart (`deploy/helm/hmg-borzoi`) for Kubernetes deployment, with optional Ingress and in-cluster PostgreSQL
 
+### Fixed
+
+- Restore cluster health scoring when the registered name identifies the ClickHouse cluster or an idle CPU sample exceeds 100%.
+
 ## [1.0.0] - 2026-10-28
 
 ### Added

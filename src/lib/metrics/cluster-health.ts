@@ -9,7 +9,7 @@ export const CLUSTER_HEALTH_RULES = {
 
 export type HealthMetric = keyof typeof CLUSTER_HEALTH_RULES;
 export type HealthStatus = 'healthy' | 'warning' | 'critical' | 'pending';
-export type HealthCollectionIssue = 'permission' | 'connection' | 'topology' | 'missing' | 'stale' | 'query' | 'timeout';
+export type HealthCollectionIssue = 'permission' | 'connection' | 'topology' | 'topology-selection' | 'missing' | 'stale' | 'query' | 'timeout';
 
 export type HealthObservation =
   | { state: 'observed'; value: number; host?: string; disk?: string }

@@ -79,7 +79,7 @@ async function read<T>(
   }
 }
 
-function selectTopology(rows: TopologyRow[], configuredName: string | null): TopologyRow[] | null {
+function selectTopology(rows: TopologyRow[], configuredName: string | null, registeredName: string): TopologyRow[] | null {
   const clusters = groupBy(rows, (row) => row.cluster);
   if (configuredName !== null) return clusters.get(configuredName) ?? null;
 
@@ -87,7 +87,10 @@ function selectTopology(rows: TopologyRow[], configuredName: string | null): Top
   if (clusters.size > 1 && localDefault?.length === 1 && localDefault[0].is_local === 1) {
     clusters.delete('default');
   }
-  if (clusters.size > 1) return null;
+  if (clusters.size > 1) {
+    // The dashboard hides the " Cluster" suffix used by some connection names.
+    return clusters.get(registeredName) ?? clusters.get(registeredName.replace(/ Cluster$/, '')) ?? null;
+  }
   return clusters.values().next().value ?? [];
 }
 
@@ -136,8 +139,9 @@ function getResources(result: QueryResult<ResourcesRow>, expected: number) {
     const idle = readNumber(row.idle);
     const resident = readNumber(row.resident);
     const total = readNumber(row.total);
-    if (idle === null || idle > 1) validCpu = false;
-    else idleTotal += idle;
+    // ClickHouse can report more than 100% idle when sampling CPU ticks over elapsed time.
+    if (idle === null) validCpu = false;
+    else idleTotal += Math.min(idle, 1);
     if (resident === null || total === null || total <= 0) validMemory = false;
     else {
       residentTotal += resident;
@@ -278,12 +282,12 @@ export async function getClusterHealth(clusterId: string, userId: string, refres
   try {
     const [result, configuredCluster] = await Promise.all([
       read<TopologyRow>(client, signal, healthTopologyQuery),
-      prisma.cluster.findUnique({ where: { id: clusterId }, select: { healthClusterName: true } }),
+      prisma.cluster.findUnique({ where: { id: clusterId }, select: { name: true, healthClusterName: true } }),
     ]);
     if (result.issue) return pendingClusterHealth(result.issue);
     if (!configuredCluster) return pendingClusterHealth('topology');
-    const topology = selectTopology(result.rows, configuredCluster.healthClusterName);
-    if (!topology) return pendingClusterHealth('topology');
+    const topology = selectTopology(result.rows, configuredCluster.healthClusterName, configuredCluster.name);
+    if (!topology) return pendingClusterHealth('topology-selection');
     if (credentialCache.generation !== generation) return pendingClusterHealth('permission');
 
     const scope = `${clusterId}:user:${userId}:health:${generation}:${JSON.stringify(topology)}`;
