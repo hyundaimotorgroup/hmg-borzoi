@@ -129,7 +129,7 @@ export function ClusterFormModal({
                       <Input {...field} value={field.value ?? ""} placeholder="production_cluster" spellCheck={false} />
                     </FormControl>
                     <FormDescription>
-                      Enter the exact cluster name from <code>system.clusters</code>. Leave blank to detect it automatically.
+                      Enter the exact name from <code>system.clusters</code>. Leave blank to use a matching registered name or a single detected cluster.
                     </FormDescription>
                     <FormMessage />
                   </FormItem>

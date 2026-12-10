@@ -18,6 +18,7 @@ const topology = [
   { cluster: 'production', shard_num: 2, shard_weight: 1, replica_num: 2, host_name: 'node-3', host_address: '192.0.2.3', port: 9000, is_local: 0 },
 ];
 const localDefault = { ...topology[0], cluster: 'default', host_name: 'coordinator' };
+const anotherTopology = { ...topology[1], cluster: 'another-distributed-cluster' };
 
 const hosts = topology.map((row, index) => ({ endpoint: index + 1, host: row.host_name }));
 const healthyResources = hosts.map((host) => ({ ...host, idle: 1, resident: 10, total: 100 }));
@@ -60,7 +61,7 @@ function shardException(...lines: string[]) {
 beforeEach(() => {
   vi.resetAllMocks();
   metricsCache.clear();
-  vi.mocked(prisma.cluster.findUnique, { partial: true }).mockResolvedValue({ healthClusterName: null });
+  vi.mocked(prisma.cluster.findUnique, { partial: true }).mockResolvedValue({ name: 'Borzoi connection', healthClusterName: null });
   vi.mocked(resolveCredentials).mockResolvedValue({
     clusterUrl: 'http://coordinator.example.test:8123',
     username: 'monitor',
@@ -75,9 +76,11 @@ afterEach(() => {
 
 describe('cluster health collection', () => {
   it('reports both remote data shards down even though the query-only coordinator is available', async () => {
-    vi.mocked(prisma.cluster.findUnique, { partial: true }).mockResolvedValue({ healthClusterName: 'production' });
+    vi.mocked(prisma.cluster.findUnique, { partial: true }).mockResolvedValue({
+      name: anotherTopology.cluster, healthClusterName: 'production',
+    });
     const query = vi.fn()
-      .mockResolvedValueOnce([localDefault, ...topology.map((row) => ({ ...row, is_local: 0 }))])
+      .mockResolvedValueOnce([localDefault, anotherTopology, ...topology.map((row) => ({ ...row, is_local: 0 }))])
       .mockRejectedValue(unavailableTopology);
     connect(query);
     const response = () => new Response([
@@ -96,15 +99,30 @@ describe('cluster health collection', () => {
     expect(query.mock.calls.slice(1).map(([call]) => call.query_params)).toEqual(Array(4).fill({ cluster: 'production' }));
   });
 
-  it.each([null, 'missing'])('withholds the score when the monitoring topology %s cannot be selected', async (healthClusterName) => {
-    vi.mocked(prisma.cluster.findUnique, { partial: true }).mockResolvedValue({ healthClusterName });
-    const query = vi.fn().mockResolvedValue([
-      localDefault, ...topology, { ...topology[1], cluster: 'another-distributed-cluster' },
-    ]);
+  it.each(['production', 'production Cluster'])('uses the matching topology for the existing connection %s', async (name) => {
+    vi.mocked(prisma.cluster.findUnique, { partial: true }).mockResolvedValue({ name, healthClusterName: null });
+    const query = vi.fn()
+      .mockResolvedValueOnce([localDefault, anotherTopology, ...topology])
+      .mockResolvedValueOnce(healthyResources)
+      .mockResolvedValueOnce(healthyDisks)
+      .mockResolvedValueOnce(noReplicas);
+    connect(query);
+
+    await expect(getClusterHealth('c1', 'u1')).resolves.toMatchObject({ status: 'healthy', score: 100 });
+    expect(query.mock.calls.slice(1).map(([call]) => call.query_params)).toEqual(Array(3).fill({ cluster: 'production' }));
+  });
+
+  it.each([
+    { name: 'Borzoi connection', healthClusterName: null },
+    { name: 'default', healthClusterName: null },
+    { name: 'production', healthClusterName: 'missing' },
+  ])('withholds the score when $name has no identifiable monitoring topology', async (connection) => {
+    vi.mocked(prisma.cluster.findUnique, { partial: true }).mockResolvedValue(connection);
+    const query = vi.fn().mockResolvedValue([localDefault, anotherTopology, ...topology]);
     connect(query);
 
     await expect(getClusterHealth('c1', 'u1')).resolves.toMatchObject({
-      status: 'pending', score: null, reasons: [{ type: 'collection', issue: 'topology' }],
+      status: 'pending', score: null, reasons: [{ type: 'collection', issue: 'topology-selection' }],
     });
     expect(query).toHaveBeenCalledTimes(1);
   });
@@ -154,6 +172,34 @@ describe('cluster health collection', () => {
     expect(calls.filter((call) => String(call.query).includes('SETTINGS'))).toHaveLength(3);
     expect(calls[0].abort_signal).toBeInstanceOf(AbortSignal);
     expect(new Set(calls.map((call) => call.abort_signal)).size).toBe(1);
+  });
+
+  it.each([
+    { idleRatios: [1, 1, 1], cpu: 0 },
+    { idleRatios: [1.0845, 1, 1], cpu: 0 },
+    { idleRatios: [1.0845, 0, 0.5], cpu: 50 },
+  ])('scores $cpu% CPU usage from idle ratios $idleRatios', async ({ idleRatios, cpu }) => {
+    connect(vi.fn()
+      .mockResolvedValueOnce(topology)
+      .mockResolvedValueOnce(healthyResources.map((row, index) => ({ ...row, idle: idleRatios[index] })))
+      .mockResolvedValueOnce(healthyDisks)
+      .mockResolvedValueOnce(noReplicas));
+
+    const result = await getClusterHealth('c1', 'u1');
+    expect(result).toMatchObject({ status: 'healthy', score: 100 });
+    expect(result.metrics).toContainEqual({ metric: 'cpu', state: 'observed', value: cpu, deduction: 0 });
+  });
+
+  it('withholds the score when a node has no CPU sample', async () => {
+    connect(vi.fn()
+      .mockResolvedValueOnce(topology)
+      .mockResolvedValueOnce([{ ...healthyResources[0], idle: null }, ...healthyResources.slice(1)])
+      .mockResolvedValueOnce(healthyDisks)
+      .mockResolvedValueOnce(noReplicas));
+
+    await expect(getClusterHealth('c1', 'u1')).resolves.toMatchObject({
+      status: 'pending', score: null, reasons: [{ type: 'collection', issue: 'missing', metric: 'cpu' }],
+    });
   });
 
   it('uses all endpoints for the worst disk and verifies absence of replicas', async () => {
