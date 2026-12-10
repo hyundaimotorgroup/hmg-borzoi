@@ -17,17 +17,7 @@ function normalizePositiveInteger(value: string | null, fallback: number): numbe
   return parsed;
 }
 
-function buildDdlSearchCondition(searchTerm: string | null): string | null {
-  const normalized = searchTerm?.trim();
-  if (!normalized) return null;
-
-  const escaped = escapeSqlString(normalized.slice(0, 200));
-  return `(
-    positionCaseInsensitiveUTF8(user, '${escaped}') > 0
-    OR positionCaseInsensitiveUTF8(query, '${escaped}') > 0
-    OR positionCaseInsensitiveUTF8(current_database, '${escaped}') > 0
-  )`;
-}
+const DDL_QUERY_TYPES = new Set(["CREATE", "DROP", "ALTER", "GRANT", "REVOKE", "TRUNCATE", "RENAME"]);
 
 /**
  * GET /api/audit/ch
@@ -41,9 +31,13 @@ export const GET = withRole(async (request, _context, user) => {
     const searchParams = request.nextUrl.searchParams;
     const clusterId = searchParams.get("clusterId");
     const queryType = searchParams.get("queryType");
+    if (queryType && queryType !== "all" && !DDL_QUERY_TYPES.has(queryType)) {
+      return NextResponse.json({ error: "Invalid query type" }, { status: 400 });
+    }
+    const queryParams: Record<string, string> = {};
     const page = normalizePositiveInteger(searchParams.get("page"), 1);
     const pageSize = Math.min(normalizePositiveInteger(searchParams.get("pageSize"), 20), 100);
-    const searchCondition = buildDdlSearchCondition(searchParams.get("search"));
+    const search = searchParams.get("search")?.trim().slice(0, 200);
     const resolvedRange = resolveTimeseriesRange({
       mode: searchParams.get('mode'),
       preset: searchParams.get('preset'),
@@ -123,10 +117,16 @@ export const GET = withRole(async (request, _context, user) => {
     ];
 
     if (queryType && queryType !== "all") {
-      whereConditions.push(`upper(query) LIKE '${queryType} %'`);
+      queryParams.queryType = queryType + ' %';
+      whereConditions.push('upper(query) LIKE {queryType:String}');
     }
-    if (searchCondition) {
-      whereConditions.push(searchCondition);
+    if (search) {
+      queryParams.search = search;
+      whereConditions.push(`(
+        positionCaseInsensitiveUTF8(user, {search:String}) > 0
+        OR positionCaseInsensitiveUTF8(query, {search:String}) > 0
+        OR positionCaseInsensitiveUTF8(current_database, {search:String}) > 0
+      )`);
     }
 
     const totalQuery = `
@@ -144,7 +144,7 @@ export const GET = withRole(async (request, _context, user) => {
       FROM system.query_log
       WHERE ${whereConditions.join(" AND ")}
     `;
-    const totalRows = await executeClickHouseQuery<Record<string, unknown>>(cluster.id, totalQuery, undefined, userId);
+    const totalRows = await executeClickHouseQuery<Record<string, unknown>>(cluster.id, totalQuery, queryParams, userId);
     const total = Number(totalRows?.[0]?.total ?? 0);
     const totalPages = Math.max(1, Math.ceil(total / pageSize));
     const currentPage = total === 0 ? 1 : Math.min(page, totalPages);
@@ -180,8 +180,8 @@ export const GET = withRole(async (request, _context, user) => {
 
     logger.debug(`[Audit API] Executing DDL audit query for cluster ${cluster.id}:`, itemsQuery.substring(0, 200));
     const [logs, summaryRows] = await Promise.all([
-      executeClickHouseQuery<Record<string, unknown>>(cluster.id, itemsQuery, undefined, userId),
-      executeClickHouseQuery<Record<string, unknown>>(cluster.id, summaryQuery, undefined, userId),
+      executeClickHouseQuery<Record<string, unknown>>(cluster.id, itemsQuery, queryParams, userId),
+      executeClickHouseQuery<Record<string, unknown>>(cluster.id, summaryQuery, queryParams, userId),
     ]);
 
     const items: AuditLogEntry[] = Array.isArray(logs)

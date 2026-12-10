@@ -3,7 +3,7 @@ import { NextResponse } from "next/server";
 import { executeClickHouseQuery, executeClickHouseCommand } from "@/lib/clickhouse/index";
 import { RoleDDL } from "@/lib/clickhouse/queries/ddl";
 import { quoteString } from "@/lib/clickhouse/utils";
-import { withClusterAccess, withAudit } from "@/lib/auth/middleware";
+import { withClusterAccess, withClusterAdmin, withAudit } from "@/lib/auth/middleware";
 import { hasRole } from "@/lib/auth/permissions";
 import { logSqlCommandAudit } from "@/lib/auth/audit";
 import type { CHSystemRole, CHGrant, CHProfileElement } from "@/types/clickhouse-system";
@@ -19,7 +19,7 @@ import {
  * GET /api/clusters/[id]/ch-roles
  * Fetch list of ClickHouse roles for the cluster
  */
-export const GET = withClusterAccess(
+export const GET = withClusterAdmin(
   async (
     request,
     { params },

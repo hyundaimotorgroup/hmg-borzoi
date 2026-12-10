@@ -133,6 +133,8 @@ const clusterIdSchema = z
   .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, 'A valid cluster ID is required')
   .refine((value) => value !== 'all', 'Please select a specific cluster');
 
+const thresholdColumnNameSchema = z.string().max(512).optional();
+
 const thresholdsSchema = z.array(thresholdLevelSchema).min(1, 'At least one threshold is required');
 
 const alertRuleSchemaBase = z.object({
@@ -146,7 +148,7 @@ const alertRuleSchemaBase = z.object({
     .min(1, 'Minimum check interval is 1 minute')
     .max(1440, 'Maximum check interval is 1440 minutes (24 hours)'),
   thresholds: thresholdsSchema,
-  thresholdColumnName: z.string().optional(),
+  thresholdColumnName: thresholdColumnNameSchema,
   notificationChannels: z
     .array(notificationChannelSchema)
     .min(1, 'At least one notification channel is required')
@@ -178,7 +180,7 @@ export const alertRuleTestSchema = z
     clusterId: clusterIdSchema,
     query: querySchema,
     thresholds: thresholdsSchema,
-    thresholdColumnName: z.string().optional(),
+    thresholdColumnName: thresholdColumnNameSchema,
   })
   .superRefine((data, ctx) => {
     validateThresholdLevels(data.thresholds, ctx);
@@ -191,7 +193,7 @@ export const alertNotificationTestSchema = z
     description: z.string().max(500, 'Description must not exceed 500 characters').optional(),
     query: querySchema,
     thresholds: thresholdsSchema,
-    thresholdColumnName: z.string().optional(),
+    thresholdColumnName: thresholdColumnNameSchema,
     channel: notificationChannelSchema,
   })
   .superRefine((data, ctx) => {

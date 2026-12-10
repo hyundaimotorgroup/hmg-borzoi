@@ -21,7 +21,7 @@ export async function assertNotificationChannelsHostsAllowed(
 
     let hostname: string;
     try {
-      hostname = new URL(channel.url).hostname;
+      hostname = new URL(channel.url).hostname.replace(/^\[|\]$/g, "");
     } catch {
       throw new Error('Invalid notification channel URL');
     }

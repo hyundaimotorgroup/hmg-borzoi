@@ -6,12 +6,13 @@ export const GET = withClusterAccess(async (request: NextRequest, { params }, us
   try {
     const { id } = await params;
     const node = request.nextUrl.searchParams.get('node') || 'all';
+    if (node.length > 255) return NextResponse.json({ error: 'Invalid node' }, { status: 400 });
 
     const query = node === 'all'
       ? ClickHouseQueries.getReplicationQueueByTable()
-      : ClickHouseQueries.getReplicationQueueByTableForNode(node);
+      : ClickHouseQueries.getReplicationQueueByTableForNode();
 
-    const data = await executeClickHouseQuery(id, query, undefined, user?.id);
+    const data = await executeClickHouseQuery(id, query, node === 'all' ? undefined : { node }, user.id);
     return NextResponse.json(data ?? []);
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : String(error);

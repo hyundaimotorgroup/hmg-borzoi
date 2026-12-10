@@ -1,3 +1,4 @@
+import { getTrustedClientIp } from '@/lib/auth/client-ip';
 /**
  * API Route middleware functions
  *
@@ -69,6 +70,15 @@ export function withClusterAccess(handler: AuthedHandler): RouteHandler {
   });
 }
 
+export function withClusterAdmin(handler: AuthedHandler): RouteHandler {
+  return withClusterAccess(async (request, context, user) => {
+    if (!(await hasRole(user.id, ['admin']))) {
+      return NextResponse.json({ error: 'Forbidden: Insufficient permissions' }, { status: 403 });
+    }
+    return handler(request, context, user);
+  });
+}
+
 export function withFeatureFlag(
   isEnabled: () => boolean,
   handler: RouteHandler,
@@ -109,7 +119,7 @@ export function withAudit(
           method: request.method,
           url: request.url,
         }),
-        ipAddress: request.headers.get('x-forwarded-for') || request.headers.get('x-real-ip') || 'unknown',
+        ipAddress: getTrustedClientIp(request.headers) ?? 'unknown',
         userAgent: request.headers.get('user-agent') || 'unknown',
         success: response.ok,
         errorMessage: response.ok ? undefined : `HTTP ${response.status}`,
@@ -128,7 +138,7 @@ export function withAudit(
           method: request.method,
           url: request.url,
         }),
-        ipAddress: request.headers.get('x-forwarded-for') || request.headers.get('x-real-ip') || 'unknown',
+        ipAddress: getTrustedClientIp(request.headers) ?? 'unknown',
         userAgent: request.headers.get('user-agent') || 'unknown',
         success: false,
         errorMessage: error instanceof Error ? error.message : String(error),

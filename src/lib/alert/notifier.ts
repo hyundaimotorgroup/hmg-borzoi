@@ -31,25 +31,29 @@ const ALLOW_INSECURE_WEBHOOKS =
 async function fetchWebhook(url: string, body: string, contentType = 'application/json'): Promise<{ ok: boolean; status: number; statusText: string; text: () => Promise<string> }> {
   const parsedUrl = new URL(url);
 
-  if (parsedUrl.protocol !== 'https:' && !ALLOW_INSECURE_WEBHOOKS) {
+  if (parsedUrl.protocol !== 'https:' && !(parsedUrl.protocol === 'http:' && ALLOW_INSECURE_WEBHOOKS)) {
     throw new Error('Webhook URL must use https:// (set ALERT_ALLOW_INSECURE_WEBHOOKS=true to allow plaintext HTTP for internal/dev use).');
   }
 
   // Re-check the hostname immediately before sending, in addition to the check done
   // at channel-registration time (see alert/validation.ts) — this guards against
   // DNS rebinding between the time a URL was saved and the time it's actually sent to.
-  if (await isPrivateOrReservedHost(parsedUrl.hostname)) {
+  const hostname = parsedUrl.hostname.replace(/^\[|\]$/g, "");
+  if (await isPrivateOrReservedHost(hostname)) {
     throw new Error('Webhook URL resolves to a private, loopback, or reserved network address and is not allowed.');
   }
 
   return new Promise((resolve, reject) => {
     const isHttps = parsedUrl.protocol === 'https:';
     const baseOptions = {
-      hostname: parsedUrl.hostname,
+      hostname,
       port: parsedUrl.port || (isHttps ? '443' : '80'),
       path: parsedUrl.pathname + parsedUrl.search,
       method: 'POST',
       headers: { 'Content-Type': contentType, 'Content-Length': Buffer.byteLength(body) },
+      // Use a direct connection so an environment-configured proxy cannot
+      // resolve the destination outside this address policy.
+      agent: false as const,
       // Pin the resolver used for the actual connection to the same
       // private/reserved-IP check above, so a hostname that resolves to a
       // public IP during the pre-check above but a private one by the time

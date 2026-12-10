@@ -57,19 +57,37 @@ export const PUT = withRole(
         updateData.password = await bcrypt.hash(password, 10);
       }
 
-      // Update user
-      const user = await prisma.user.update({
-        where: { id },
-        data: updateData,
-        select: {
-          id: true,
-          name: true,
-          email: true,
-          role: true,
-          createdAt: true,
-          updatedAt: true
+      const user = await prisma.$transaction(async (tx) => {
+        const [current] = await tx.$queryRaw<Array<{ role: string }>>`
+          SELECT "role" FROM "User" WHERE "id" = ${id} FOR UPDATE
+        `;
+        if (!current) return null;
+
+        const updated = await tx.user.update({
+          where: { id },
+          data: updateData,
+          select: {
+            id: true,
+            name: true,
+            email: true,
+            role: true,
+            createdAt: true,
+            updatedAt: true,
+          },
+        });
+
+        if (updateData.password || (role && role !== current.role)) {
+          await tx.session.updateMany({
+            where: { userId: id, revokedAt: null },
+            data: {
+              revokedAt: new Date(),
+              revokedReason: updateData.password ? 'password_changed' : 'role_changed',
+            },
+          });
         }
+        return updated;
       });
+      if (!user) return NextResponse.json({ error: "User not found" }, { status: 404 });
 
       return NextResponse.json(user);
     } catch (error) {

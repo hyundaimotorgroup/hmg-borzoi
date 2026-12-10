@@ -23,7 +23,12 @@ export function validateQuery(query: string): void {
  * ClickHouse query execution helper
  * Executes a query based on the cluster ID.
  */
-export async function executeQuery(clusterId: string, query: string, userId?: string): Promise<Record<string, unknown>[]> {
+export async function executeQuery(
+  clusterId: string,
+  query: string,
+  userId?: string,
+  queryParams?: Record<string, unknown>,
+): Promise<Record<string, unknown>[]> {
   // Validate query
   validateQuery(query);
 
@@ -41,6 +46,7 @@ export async function executeQuery(clusterId: string, query: string, userId?: st
     }
     const data = await client.query<Record<string, unknown>>({
       query,
+      ...(queryParams && { query_params: queryParams }),
       clickhouse_settings: { readonly: '1' },
     });
     return data;

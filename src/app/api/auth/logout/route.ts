@@ -1,3 +1,4 @@
+import { getTrustedClientIp } from '@/lib/auth/client-ip';
 import { logger } from "@/lib/utils/logger";
 import { NextRequest, NextResponse } from "next/server";
 import { cookies } from "next/headers";
@@ -73,9 +74,7 @@ export async function POST(request: NextRequest) {
             action: "LOGOUT",
             resourceType: "auth",
             details: `User ${user.email} logged out`,
-            ipAddress: request.headers.get("x-forwarded-for")?.split(",")[0] ||
-                       request.headers.get("x-real-ip") ||
-                       "unknown",
+            ipAddress: getTrustedClientIp(request.headers) ?? "unknown",
             userAgent: request.headers.get("user-agent") || "unknown",
             success: true,
           },

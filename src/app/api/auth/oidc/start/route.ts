@@ -28,7 +28,7 @@ export async function GET(request: NextRequest) {
       return loginRedirect(request, "sso_disabled");
     }
 
-    const returnTo = sanitizeReturnTo(request.nextUrl.searchParams.get("returnTo"));
+    const returnTo = sanitizeReturnTo(request.nextUrl.searchParams.get("returnTo"), settings.redirectUri);
     const secrets = await createAuthRequestSecrets();
     const configuration = await getOidcConfiguration(settings);
 

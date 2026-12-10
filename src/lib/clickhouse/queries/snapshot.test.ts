@@ -45,7 +45,7 @@ describe('SnapshotQueries system log filters', () => {
     expect(query).toContain("WHERE type IN ('QueryFinish', 'ExceptionBeforeStart', 'ExceptionWhileProcessing')");
     expect(query).toContain('AND initial_query_id = query_id');
     expect(query).toContain("AND query NOT LIKE '%system.query_log%'");
-    expect(query).toContain("positionCaseInsensitiveUTF8(query, 'select 1') > 0");
+    expect(query).toContain("positionCaseInsensitiveUTF8(query, {search:String}) > 0");
     expect(query).toContain('LIMIT 10 OFFSET 20');
   });
 
@@ -61,7 +61,7 @@ describe('SnapshotQueries system log filters', () => {
     expect(query).toContain("PREWHERE event_date >= toDate('2026-06-01')");
     expect(query).toContain("WHERE type IN ('QueryFinish', 'ExceptionBeforeStart', 'ExceptionWhileProcessing')");
     expect(query).toContain('AND initial_query_id = query_id');
-    expect(query).toContain("positionCaseInsensitiveUTF8(user, 'analyst') > 0");
+    expect(query).toContain("positionCaseInsensitiveUTF8(user, {search:String}) > 0");
     expect(query).toContain('SELECT count() AS total');
   });
 
@@ -97,9 +97,9 @@ describe('SnapshotQueries operations detail timestamps', () => {
   // Created timestamps must be returned raw so the client can format them in the user's timezone.
   const queries = {
     getMutationsDetail: SnapshotQueries.getMutationsDetail(),
-    getMutationsDetailForNode: SnapshotQueries.getMutationsDetailForNode('node-1'),
+    getMutationsDetailForNode: SnapshotQueries.getMutationsDetailForNode(),
     getDDLQueueDetail: SnapshotQueries.getDDLQueueDetail(),
-    getDDLQueueDetailForNode: SnapshotQueries.getDDLQueueDetailForNode('node-1'),
+    getDDLQueueDetailForNode: SnapshotQueries.getDDLQueueDetailForNode(),
   };
 
   it.each(Object.entries(queries))('%s returns create_time without server-side formatting', (_name, query) => {

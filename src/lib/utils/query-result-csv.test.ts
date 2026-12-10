@@ -40,6 +40,11 @@ describe('serializeQueryResultCsv', () => {
     )).toBe('"null","undefined","number","boolean","empty","object","array"\n"null","undefined","0","false","","[object Object]","1,2"');
   });
 
+  it('exports formula-like text as text in headers and rows while preserving numbers', () => {
+    const csv = serializeQueryResultCsv(['=total', 'amount'], [['  +label', -5], [['@label', 'text'], 0]]);
+    expect(csv).toBe("\"'=total\",\"amount\"\n\"'  +label\",\"-5\"\n\"'@label,text\",\"0\"");
+  });
+
   it('exports only the header when the result has no rows', () => {
     expect(serializeQueryResultCsv(['customer,name', 'amount'], []))
       .toBe('"customer,name","amount"');

@@ -1,6 +1,5 @@
 import { NextResponse } from 'next/server';
 import { executeClickHouseQuery } from '@/lib/clickhouse/index';
-import { quoteString } from '@/lib/clickhouse/utils';
 import { withClusterAccess } from '@/lib/auth/middleware';
 import { logger } from '@/lib/utils/logger';
 
@@ -124,7 +123,7 @@ function findTopology(topologyByHost: Map<string, TopologyRow>, rawHostName: str
 
 function getClusterExpr(clusterName: string | null): string {
   return clusterName
-    ? quoteString(clusterName)
+    ? '{cluster:String}'
     : `(SELECT cluster FROM system.clusters WHERE is_local = 1 LIMIT 1)`;
 }
 
@@ -313,10 +312,10 @@ export const GET = withClusterAccess(
         `[Tables API] Fetching tables for cluster=${id}, database=${database}, clusterName=${clusterName}, table=${tableName}, userId=${userId}`,
       );
 
-      const quotedDb = quoteString(database);
+      const queryParams = { database, ...(clusterName && { cluster: clusterName }), ...(search && { search: `%${search}%` }) };
       const clusterExpr = getClusterExpr(clusterName);
       const searchCondition = search
-        ? ` AND name ILIKE ${quoteString(`%${search}%`)}`
+        ? ` AND name ILIKE {search:String}`
         : '';
       const tableTypeFilterCondition = getTableTypeFilterCondition(tableTypeFilter);
       const topologyQuery = getTopologyQuery(clusterExpr);
@@ -330,7 +329,7 @@ export const GET = withClusterAccess(
             any(dependencies_database) AS dependencies_database,
             any(dependencies_table) AS dependencies_table
           FROM clusterAllReplicas(${clusterExpr}, system.tables)
-          WHERE database = ${quotedDb}
+          WHERE database = {database:String}
             ${searchCondition}
             ${tableTypeFilterCondition}
           GROUP BY name
@@ -341,7 +340,7 @@ export const GET = withClusterAccess(
         const tableNameRows = await executeClickHouseQuery<TableNamesRow>(
           id,
           tableNamesQuery,
-          undefined,
+          queryParams,
           userId,
         );
 
@@ -357,7 +356,7 @@ export const GET = withClusterAccess(
       }
 
       if (tableName) {
-        const quotedTable = quoteString(tableName);
+        const detailParams = { ...queryParams, table: tableName };
 
         const tableDetailQuery = `
           SELECT
@@ -374,8 +373,8 @@ export const GET = withClusterAccess(
             dependencies_database,
             dependencies_table
           FROM clusterAllReplicas(${clusterExpr}, system.tables)
-          WHERE database = ${quotedDb}
-            AND name = ${quotedTable}
+          WHERE database = {database:String}
+            AND name = {table:String}
           SETTINGS skip_unavailable_shards = 1
         `;
 
@@ -393,8 +392,8 @@ export const GET = withClusterAccess(
               name,
               partition
             FROM clusterAllReplicas(${clusterExpr}, system.parts)
-            WHERE database = ${quotedDb}
-              AND table = ${quotedTable}
+            WHERE database = {database:String}
+              AND table = {table:String}
               AND active = 1
             LIMIT 1 BY host_name, table, name
           )
@@ -412,8 +411,8 @@ export const GET = withClusterAccess(
             any(default_expression) AS default_expression,
             any(comment) AS comment
           FROM clusterAllReplicas(${clusterExpr}, system.columns)
-          WHERE database = ${quotedDb}
-            AND table = ${quotedTable}
+          WHERE database = {database:String}
+            AND table = {table:String}
           GROUP BY table, name
           ORDER BY position
           SETTINGS skip_unavailable_shards = 1
@@ -426,8 +425,8 @@ export const GET = withClusterAccess(
             sum(column_data_compressed_bytes) AS data_compressed_bytes,
             sum(column_data_uncompressed_bytes) AS data_uncompressed_bytes
           FROM clusterAllReplicas(${clusterExpr}, system.parts_columns)
-          WHERE database = ${quotedDb}
-            AND table = ${quotedTable}
+          WHERE database = {database:String}
+            AND table = {table:String}
             AND active = 1
           GROUP BY column
           SETTINGS skip_unavailable_shards = 1
@@ -440,34 +439,34 @@ export const GET = withClusterAccess(
             sum(data_compressed_bytes) AS data_compressed_bytes,
             sum(data_uncompressed_bytes) AS data_uncompressed_bytes
           FROM clusterAllReplicas(${clusterExpr}, system.columns)
-          WHERE database = ${quotedDb}
-            AND table = ${quotedTable}
+          WHERE database = {database:String}
+            AND table = {table:String}
           GROUP BY name
           SETTINGS skip_unavailable_shards = 1
         `;
 
         const [tableRows, topologyRowsRaw, partsRowsRaw, columnRowsRaw, columnSizeFromPartsRaw, columnSizeFromColumnsRaw] = await Promise.all([
-          executeClickHouseQuery<TableDetailRow>(id, tableDetailQuery, undefined, userId).catch((err) => {
+          executeClickHouseQuery<TableDetailRow>(id, tableDetailQuery, detailParams, userId).catch((err) => {
             logger.warn(`[Tables API] Failed to fetch table detail:`, err.message);
             return [];
           }),
-          executeClickHouseQuery<TopologyRow>(id, topologyQuery, undefined, userId).catch((err) => {
+          executeClickHouseQuery<TopologyRow>(id, topologyQuery, detailParams, userId).catch((err) => {
             logger.warn(`[Tables API] Failed to fetch topology info:`, err.message);
             return [];
           }),
-          executeClickHouseQuery<PartsDetailRow>(id, partsDetailQuery, undefined, userId).catch((err) => {
+          executeClickHouseQuery<PartsDetailRow>(id, partsDetailQuery, detailParams, userId).catch((err) => {
             logger.warn(`[Tables API] Failed to fetch parts info:`, err.message);
             return [];
           }),
-          executeClickHouseQuery<ColumnRow>(id, columnsQuery, undefined, userId).catch((err) => {
+          executeClickHouseQuery<ColumnRow>(id, columnsQuery, detailParams, userId).catch((err) => {
             logger.warn(`[Tables API] Failed to fetch column info:`, err.message);
             return [];
           }),
           executeClickHouseQuery<{ name: string; data_compressed_bytes: number; data_uncompressed_bytes: number }>(
-            id, columnSizeFromPartsQuery, undefined, userId
+            id, columnSizeFromPartsQuery, detailParams, userId
           ).catch(() => []),
           executeClickHouseQuery<{ name: string; data_compressed_bytes: number; data_uncompressed_bytes: number }>(
-            id, columnSizeFromColumnsQuery, undefined, userId
+            id, columnSizeFromColumnsQuery, detailParams, userId
           ).catch(() => []),
         ]);
 
@@ -614,7 +613,7 @@ export const GET = withClusterAccess(
           any(dependencies_database) AS dependencies_database,
           any(dependencies_table) AS dependencies_table
         FROM clusterAllReplicas(${clusterExpr}, system.tables)
-        WHERE database = ${quotedDb}
+        WHERE database = {database:String}
           ${searchCondition}
           ${tableTypeFilterCondition}
         GROUP BY name
@@ -639,7 +638,7 @@ export const GET = withClusterAccess(
           dependencies_database: string[];
           dependencies_table: string[];
         }
-      >(id, tablesQuery, undefined, userId);
+      >(id, tablesQuery, queryParams, userId);
 
       const totalCountPromise = hasPagination
         ? executeClickHouseQuery<{ total: number | string }>(
@@ -647,12 +646,12 @@ export const GET = withClusterAccess(
             `
               SELECT countDistinct(name) AS total
               FROM clusterAllReplicas(${clusterExpr}, system.tables)
-              WHERE database = ${quotedDb}
+              WHERE database = {database:String}
                 ${searchCondition}
                 ${tableTypeFilterCondition}
               SETTINGS skip_unavailable_shards = 1
             `,
-            undefined,
+            queryParams,
             userId,
           )
         : Promise.resolve<{ total: number | string }[]>([]);
@@ -660,7 +659,7 @@ export const GET = withClusterAccess(
       const [totalCountRows, tableSummaryRows, topologyRowsRaw] = await Promise.all([
         totalCountPromise,
         summaryQueryPromise,
-        executeClickHouseQuery<TopologyRow>(id, topologyQuery, undefined, userId).catch((err) => {
+        executeClickHouseQuery<TopologyRow>(id, topologyQuery, queryParams, userId).catch((err) => {
           logger.warn(`[Tables API] Failed to fetch topology info:`, err.message);
           return [];
         }),
@@ -686,7 +685,7 @@ export const GET = withClusterAccess(
             dependencies_database,
             dependencies_table
           FROM clusterAllReplicas(${clusterExpr}, system.tables)
-          WHERE database = ${quotedDb}
+          WHERE database = {database:String}
             ${searchCondition}
             ${tableTypeFilterCondition}
           SETTINGS skip_unavailable_shards = 1
@@ -703,7 +702,7 @@ export const GET = withClusterAccess(
               table,
               name
             FROM clusterAllReplicas(${clusterExpr}, system.parts)
-            WHERE database = ${quotedDb}
+            WHERE database = {database:String}
               AND active = 1
             LIMIT 1 BY host_name, table, name
           )
@@ -712,8 +711,8 @@ export const GET = withClusterAccess(
         `;
 
         const [fallbackTablesResult, fallbackPartsRowsRaw] = await Promise.all([
-          executeClickHouseQuery<TableSummaryRow>(id, fallbackTableHostQuery, undefined, userId),
-          executeClickHouseQuery<PartsSummaryRow>(id, fallbackPartsSummaryQuery, undefined, userId).catch((err) => {
+          executeClickHouseQuery<TableSummaryRow>(id, fallbackTableHostQuery, queryParams, userId),
+          executeClickHouseQuery<PartsSummaryRow>(id, fallbackPartsSummaryQuery, queryParams, userId).catch((err) => {
             logger.warn(`[Tables API] Failed to fetch fallback parts info:`, err.message);
             return [];
           }),
@@ -749,7 +748,7 @@ export const GET = withClusterAccess(
             sum(total_rows) AS rows,
             sum(total_bytes) AS total_bytes
           FROM clusterAllReplicas(${clusterExpr}, system.tables)
-          WHERE database = ${quotedDb}
+          WHERE database = {database:String}
             ${searchCondition}
             ${tableTypeFilterCondition}
           GROUP BY name
@@ -762,7 +761,7 @@ export const GET = withClusterAccess(
         const reducedSummaryRows = await executeClickHouseQuery<TableMetricsRow>(
           id,
           reducedSummaryQuery,
-          undefined,
+          queryParams,
           userId,
         );
 
@@ -791,7 +790,7 @@ export const GET = withClusterAccess(
             name,
             any(engine) AS engine
           FROM clusterAllReplicas(${clusterExpr}, system.tables)
-          WHERE database = ${quotedDb}
+          WHERE database = {database:String}
             ${searchCondition}
             ${tableTypeFilterCondition}
           GROUP BY name
@@ -804,7 +803,7 @@ export const GET = withClusterAccess(
         const namesOnlyRows = await executeClickHouseQuery<TableMetricsRow>(
           id,
           namesOnlyQuery,
-          undefined,
+          queryParams,
           userId,
         );
 
@@ -848,9 +847,8 @@ export const GET = withClusterAccess(
         });
       }
 
-      const tableNames = [...new Set(tableSummaryRows.map((table) => table.name))]
-        .map(quoteString)
-        .join(',');
+      const tableNames = [...new Set(tableSummaryRows.map((table) => table.name))];
+      const selectedTableParams = { ...queryParams, tableNames };
 
       const tableHostQuery = `
         SELECT
@@ -863,8 +861,8 @@ export const GET = withClusterAccess(
           dependencies_database,
           dependencies_table
         FROM clusterAllReplicas(${clusterExpr}, system.tables)
-        WHERE database = ${quotedDb}
-          AND name IN (${tableNames})
+        WHERE database = {database:String}
+          AND name IN {tableNames:Array(String)}
         SETTINGS skip_unavailable_shards = 1
       `;
 
@@ -879,8 +877,8 @@ export const GET = withClusterAccess(
             table,
             name
           FROM clusterAllReplicas(${clusterExpr}, system.parts)
-          WHERE database = ${quotedDb}
-            AND table IN (${tableNames})
+          WHERE database = {database:String}
+            AND table IN {tableNames:Array(String)}
             AND active = 1
           LIMIT 1 BY host_name, table, name
         )
@@ -889,8 +887,8 @@ export const GET = withClusterAccess(
       `;
 
       const [tablesResult, partsRowsRaw] = await Promise.all([
-        executeClickHouseQuery<TableSummaryRow>(id, tableHostQuery, undefined, userId),
-        executeClickHouseQuery<PartsSummaryRow>(id, partsSummaryQuery, undefined, userId).catch((err) => {
+        executeClickHouseQuery<TableSummaryRow>(id, tableHostQuery, selectedTableParams, userId),
+        executeClickHouseQuery<PartsSummaryRow>(id, partsSummaryQuery, selectedTableParams, userId).catch((err) => {
           logger.warn(`[Tables API] Failed to fetch parts info:`, err.message);
           return [];
         }),

@@ -96,6 +96,14 @@ model ExternalIdentity {
   @@index([userId])
 }
 
+model LoginRateLimit {
+  key       String   @id
+  attempts  Int
+  expiresAt DateTime @db.Timestamptz(3)
+
+  @@index([expiresAt])
+}
+
 model Session {
   id             String    @id @default(cuid())
   tokenHash      String    @unique
@@ -103,7 +111,7 @@ model Session {
   expiresAt      DateTime
   revokedAt      DateTime?
   // Why this session was revoked ('superseded' | 'idle_timeout' | 'logout' |
-  // 'admin_revoked'), null while still active. Lets the client tell "a newer
+  // 'admin_revoked' | 'password_changed' | 'role_changed'), null while still active. Lets the client tell "a newer
   // login elsewhere replaced this session" (superseded) apart from an idle
   // timeout it already has its own precise, self-timed handling for — see
   // AuthContext.tsx.

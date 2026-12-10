@@ -166,7 +166,7 @@ async function evaluateRule(rule: AlertRule): Promise<AlertSeverityLevel | null 
       thresholdMet = false;
       notificationSent = false;
     } else {
-      const filteredQuery = buildThresholdFilteredQuery(rule.query, {
+      const { query: filteredQuery, queryParams } = buildThresholdFilteredQuery(rule.query, {
         columnName: rule.thresholdColumnName ?? undefined,
         thresholds: thresholds.map((threshold) => ({
           operator: threshold.operator,
@@ -177,7 +177,7 @@ async function evaluateRule(rule: AlertRule): Promise<AlertSeverityLevel | null 
       logger.debug(`[Evaluator] Original query: ${rule.query}`);
       logger.debug(`[Evaluator] Filtered query: ${filteredQuery}`);
 
-      const data = await executeQuery(rule.clusterId, filteredQuery, executorUserId);
+      const data = await executeQuery(rule.clusterId, filteredQuery, executorUserId, queryParams);
       // Revocation may commit while ClickHouse is processing the query. Discard
       // that result before parsing, logging data, or sending fire/resolve alerts.
       await assertAlertRuleAccess(rule);

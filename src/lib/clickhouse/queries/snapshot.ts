@@ -33,12 +33,11 @@ function buildRecentQuerySearchFilter(searchTerm?: string): string {
   const normalized = searchTerm?.trim();
   if (!normalized) return "";
 
-  const escaped = escapeSqlString(normalized);
   return `
       AND (
-        positionCaseInsensitiveUTF8(query_id, '${escaped}') > 0
-        OR positionCaseInsensitiveUTF8(user, '${escaped}') > 0
-        OR positionCaseInsensitiveUTF8(query, '${escaped}') > 0
+        positionCaseInsensitiveUTF8(query_id, {search:String}) > 0
+        OR positionCaseInsensitiveUTF8(user, {search:String}) > 0
+        OR positionCaseInsensitiveUTF8(query, {search:String}) > 0
       )`;
 }
 
@@ -955,7 +954,7 @@ export const SnapshotQueries = {
    * Replication queue count by table (specific node)
    * - Retrieves replication queue status per table for a specific node
    */
-  getReplicationQueueByTableForNode: (hostname: string) => `
+  getReplicationQueueByTableForNode: () => `
   SELECT
     hostName() AS hostname,
     database,
@@ -975,7 +974,7 @@ export const SnapshotQueries = {
     system.replication_queue
   )
   WHERE database NOT IN ('system', 'information_schema', 'INFORMATION_SCHEMA')
-    AND hostName() = '${hostname}'
+    AND hostName() = {node:String}
   GROUP BY hostname, database, table
   HAVING queue > 0
   ORDER BY queue DESC
@@ -1014,7 +1013,7 @@ export const SnapshotQueries = {
    * Distribution queue by table (specific node)
    * - Retrieves distribution queue status per table for a specific node
    */
-  getDistributionQueueByTableForNode: (hostname: string) => `
+  getDistributionQueueByTableForNode: () => `
   SELECT
     hostName() AS hostname,
     database,
@@ -1029,7 +1028,7 @@ export const SnapshotQueries = {
     system.distribution_queue
   )
   WHERE database NOT IN ('system', 'information_schema', 'INFORMATION_SCHEMA')
-    AND hostName() = '${hostname}'
+    AND hostName() = {node:String}
   GROUP BY hostname, database, table
   HAVING pending_files > 0 OR broken_files > 0
   ORDER BY pending_files DESC
@@ -1067,7 +1066,7 @@ export const SnapshotQueries = {
    * Mutation details (specific node)
    * - Retrieves active mutation details for a specific node
    */
-  getMutationsDetailForNode: (node: string) => `
+  getMutationsDetailForNode: () => `
   SELECT
     hostname() AS hostname,
     database,
@@ -1079,7 +1078,7 @@ export const SnapshotQueries = {
     latest_fail_reason
   FROM system.mutations
   WHERE is_done = 0
-    AND hostname() = '${node}'
+    AND hostname() = {node:String}
   ORDER BY create_time DESC
   LIMIT 50
 `,
@@ -1107,7 +1106,7 @@ export const SnapshotQueries = {
   LIMIT 50
   `,
 
-  getDDLQueueDetailForNode: (hostname: string) => `
+  getDDLQueueDetailForNode: () => `
   SELECT
     host AS hostname,
     cluster,
@@ -1121,7 +1120,7 @@ export const SnapshotQueries = {
   FROM system.distributed_ddl_queue
   WHERE status IN ('Active', 'Inactive', 'Unknown')
     AND query_create_time < now() - INTERVAL 1 MINUTE
-    AND host = '${hostname}'
+    AND host = {node:String}
   ORDER BY age_seconds DESC
   LIMIT 50
   `,

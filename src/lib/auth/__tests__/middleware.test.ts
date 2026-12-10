@@ -17,7 +17,7 @@ vi.mock('../audit', () => ({
 
 import { requireSession } from '../session';
 import { hasRole, hasClusterPermission } from '../permissions';
-import { withAuth, withRole, withClusterAccess } from '../middleware';
+import { withAuth, withRole, withClusterAccess, withClusterAdmin } from '../middleware';
 
 const mockUser: SessionUser = {
   id: 'user-1',
@@ -128,4 +128,20 @@ describe('withClusterAccess', () => {
 
     expect(mockHandler).toHaveBeenCalledWith(req, ctx, mockUser);
   });
+});
+
+describe('withClusterAdmin', () => {
+  it.each([[true, false, 403], [false, true, 403], [true, true, 200]])(
+    'requires cluster access (%s) and administrator role (%s)',
+    async (hasAccess, isAdmin, status) => {
+      vi.mocked(requireSession).mockResolvedValue(mockUser);
+      vi.mocked(hasClusterPermission).mockResolvedValue(hasAccess);
+      vi.mocked(hasRole).mockResolvedValue(isAdmin);
+
+      const response = await withClusterAdmin(mockHandler)(makeRequest(), makeContext({ id: 'cluster-1' }));
+
+      expect(response.status).toBe(status);
+      expect(mockHandler).toHaveBeenCalledTimes(status === 200 ? 1 : 0);
+    },
+  );
 });

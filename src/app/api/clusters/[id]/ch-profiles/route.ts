@@ -3,7 +3,7 @@ import { NextResponse } from "next/server";
 import { executeClickHouseQuery, executeClickHouseCommand } from "@/lib/clickhouse/index";
 import { ProfileDDL } from "@/lib/clickhouse/queries/ddl";
 import { quoteString } from "@/lib/clickhouse/utils";
-import { withClusterAccess, withAudit } from "@/lib/auth/middleware";
+import { withClusterAccess, withClusterAdmin, withAudit } from "@/lib/auth/middleware";
 import { hasRole } from "@/lib/auth/permissions";
 import { logSqlCommandAudit } from "@/lib/auth/audit";
 import type { CHSystemProfile, CHProfileElement } from "@/types/clickhouse-system";
@@ -136,7 +136,7 @@ function diffProfileSettings(
  * GET /api/clusters/[id]/ch-profiles
  * Cluster ClickHouse
  */
-export const GET = withClusterAccess(
+export const GET = withClusterAdmin(
   async (
     request,
     { params },

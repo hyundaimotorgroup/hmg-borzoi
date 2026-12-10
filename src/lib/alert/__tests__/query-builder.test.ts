@@ -25,8 +25,11 @@ ORDER BY shard`;
       ],
     });
 
-    expect(result).toContain('AND is_session_expired = 0 AND (absolute_delay >= 1800 OR absolute_delay >= 3600)');
-    expect(result).not.toContain('ORDER BY shard AND');
+    expect(result.query).toContain('AND is_session_expired = 0 AND ({alertThresholdColumn:Identifier} >= {alertThresholdValue0:Float64} OR {alertThresholdColumn:Identifier} >= {alertThresholdValue1:Float64})');
+    expect(result.queryParams).toEqual({
+      alertThresholdColumn: 'absolute_delay', alertThresholdValue0: 1800, alertThresholdValue1: 3600,
+    });
+    expect(result.query).not.toContain('ORDER BY shard AND');
   });
 
   it('injects WHERE before ORDER BY for multiline queries without an existing WHERE clause', () => {
@@ -41,7 +44,22 @@ ORDER BY host`;
       thresholds: [{ operator: '>=', value: 1800 }],
     });
 
-    expect(result).toContain('FROM system.replicas WHERE absolute_delay >= 1800');
-    expect(result).not.toContain('ORDER BY host WHERE');
+    expect(result.query).toContain('FROM system.replicas WHERE {alertThresholdColumn:Identifier} >= {alertThresholdValue0:Float64}');
+    expect(result.query).not.toContain('ORDER BY host WHERE');
+  });
+  it('binds a generated aggregate column name as an identifier', () => {
+    const result = buildThresholdFilteredQuery('SELECT count() FROM system.one', {
+      columnName: 'count()',
+      thresholds: [{ operator: '>=', value: 1 }],
+    });
+    expect(result.query).toContain('AS alert_result WHERE {alertThresholdColumn:Identifier}');
+    expect(result.queryParams?.alertThresholdColumn).toBe('count()');
+  });
+
+  it('rejects an unsupported saved threshold operator', () => {
+    expect(() => buildThresholdFilteredQuery('SELECT 5 AS total', {
+      columnName: 'total',
+      thresholds: [{ operator: 'contains', value: 1 }],
+    })).toThrow('Invalid alert threshold');
   });
 });

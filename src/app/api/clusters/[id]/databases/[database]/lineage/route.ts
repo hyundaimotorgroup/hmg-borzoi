@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { executeClickHouseQuery } from "@/lib/clickhouse/index";
-import { quoteString } from "@/lib/clickhouse/utils";
+import { TupleParam } from "@clickhouse/client";
 import { withClusterAccess } from "@/lib/auth/middleware";
 import { logger } from "@/lib/utils/logger";
 
@@ -154,11 +154,9 @@ export const GET = withClusterAccess(async (request, { params }, user) => {
       return NextResponse.json({ error: "table query parameter is required" }, { status: 400 });
     }
 
-    const quotedDb    = quoteString(database);
-    const quotedTable = quoteString(table);
     // Use the specified logical cluster name if provided, otherwise auto-detect from the local node
     const clusterExpr = clusterName
-      ? quoteString(clusterName)
+      ? "{cluster:String}"
       : `(SELECT cluster FROM system.clusters WHERE is_local = 1 LIMIT 1)`;
 
     // ── Phase 1: Collect related table names from a single node ──────────
@@ -170,21 +168,21 @@ export const GET = withClusterAccess(async (request, { params }, user) => {
         engine_full,
         create_table_query
       FROM system.tables
-      WHERE database = ${quotedDb}
+      WHERE database = {database:String}
         AND (
-          name = ${quotedTable}
+          name = {table:String}
           OR (
             engine IN ('View', 'MaterializedView')
-            AND create_table_query LIKE concat('%', ${quotedTable}, '%')
+            AND create_table_query LIKE concat('%', {table:String}, '%')
           )
           OR (
             engine = 'Distributed'
-            AND engine_full LIKE concat('%', ${quotedTable}, '%')
+            AND engine_full LIKE concat('%', {table:String}, '%')
           )
         )
     `;
 
-    const phase1Rows = await executeClickHouseQuery(id, phase1Query, undefined, userId);
+    const phase1Rows = await executeClickHouseQuery(id, phase1Query, { database, table }, userId);
 
     if (!phase1Rows || phase1Rows.length === 0) {
       return NextResponse.json({ nodes: [] });
@@ -261,9 +259,7 @@ export const GET = withClusterAccess(async (request, { params }, user) => {
 
     // ── Phase 2: Query only related tables across all nodes ────────────────
 
-    const relatedPredicates = [...relatedRefs.values()]
-      .map(({ database: refDb, table: refTable }) => `(database = ${quoteString(refDb)} AND name = ${quoteString(refTable)})`)
-      .join(" OR ");
+    const references = [...relatedRefs.values()].map(({ database, table }) => new TupleParam([database, table]));
 
     const allNodesQuery = `
       SELECT
@@ -276,12 +272,12 @@ export const GET = withClusterAccess(async (request, { params }, user) => {
         total_rows                      AS rows,
         formatReadableSize(total_bytes) AS size
       FROM clusterAllReplicas(${clusterExpr}, system.tables)
-      WHERE ${relatedPredicates}
+      WHERE (database, name) IN {references:Array(Tuple(String, String))}
       ORDER BY host_name, database, name
       SETTINGS skip_unavailable_shards = 1
     `;
 
-    const allRows = await executeClickHouseQuery(id, allNodesQuery, undefined, userId);
+    const allRows = await executeClickHouseQuery(id, allNodesQuery, { references, ...(clusterName && { cluster: clusterName }) }, userId);
 
     const nodes = (allRows as Record<string, unknown>[] ?? []).map((r) => {
       const engine = String(r.engine ?? "");

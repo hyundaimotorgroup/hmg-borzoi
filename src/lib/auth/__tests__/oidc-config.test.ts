@@ -114,6 +114,12 @@ describe("getConfiguredAppOrigin", () => {
 });
 
 describe("sanitizeReturnTo", () => {
+  it("normalizes relative paths against the configured HTTP origin", () => {
+    expect(sanitizeReturnTo("/cluster/../dashboard?tab=health#score", "https://app.example.com"))
+      .toBe("/dashboard?tab=health#score");
+    expect(sanitizeReturnTo("/dashboard", "mailto:test@example.com")).toBe("/");
+  });
+
   it("defaults to / for empty or missing values", () => {
     expect(sanitizeReturnTo(null)).toBe("/");
     expect(sanitizeReturnTo(undefined)).toBe("/");

@@ -1,13 +1,9 @@
 import { logger } from "@/lib/utils/logger";
 import { NextRequest, NextResponse } from "next/server";
 import { executeClickHouseQuery } from "@/lib/clickhouse/index";
-import { withClusterAccess } from "@/lib/auth/middleware";
+import { withClusterAdmin } from "@/lib/auth/middleware";
 import { buildSystemLogPrewhere, clusterSystemLogTableExpr } from "@/lib/clickhouse/queries/helpers";
 import { resolveTimeseriesRange, TimeseriesRangeError } from "@/lib/metrics/timeseries-range";
-
-function toClickHouseStringLiteral(value: string): string {
-  return `'${value.replace(/'/g, "''")}'`;
-}
 
 type UserSummaryRow = {
   user: string;
@@ -49,7 +45,7 @@ function toNumber(value: number | string | null | undefined): number {
  * (cluster)
  * Query parameters: timeRange (time unit)
  */
-export const GET = withClusterAccess(
+export const GET = withClusterAdmin(
   async (request: NextRequest, { params }, user) => {
     try {
       const { id: clusterId } = await params;
@@ -191,11 +187,10 @@ export const GET = withClusterAccess(
       const topUsersFilterValues = queryCountByUser
         .map((entry: { user?: string }) => entry.user)
         .filter((value): value is string => Boolean(value))
-        .slice(0, 3)
-        .map(toClickHouseStringLiteral);
+        .slice(0, 3);
 
       const topUsersFilterClause = topUsersFilterValues.length > 0
-        ? `AND user IN (${topUsersFilterValues.join(', ')})`
+        ? `AND user IN {topUsers:Array(String)}`
         : 'AND 1 = 0';
 
       const queryTrendQuery = `
@@ -231,8 +226,8 @@ export const GET = withClusterAccess(
 
       const [timeBuckets, readRows] = topUsersFilterValues.length > 0
         ? await Promise.all([
-            executeClickHouseQuery<TimeBucketRow>(clusterId, queryTrendQuery, undefined, userId, { label: 'userStats.timeBuckets' }),
-            executeClickHouseQuery<ReadRowsRow>(clusterId, readRowsQuery, undefined, userId, { label: 'userStats.readRows' }),
+            executeClickHouseQuery<TimeBucketRow>(clusterId, queryTrendQuery, { topUsers: topUsersFilterValues }, userId, { label: 'userStats.timeBuckets' }),
+            executeClickHouseQuery<ReadRowsRow>(clusterId, readRowsQuery, { topUsers: topUsersFilterValues }, userId, { label: 'userStats.readRows' }),
           ])
         : [[], []];
 
