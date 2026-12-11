@@ -13,7 +13,7 @@ describe("alert form validation helpers", () => {
   it("converts form state into create payload with db notification channels", () => {
     const formData = {
       ...emptyForm(),
-      cluster: "ckc01",
+      cluster: "example-cluster-1",
       name: "High CPU",
       description: "CPU threshold alert",
       sqlQuery: "SELECT 95 AS cpu_usage",
@@ -27,7 +27,7 @@ describe("alert form validation helpers", () => {
 
     expect(result.success).toBe(true);
     expect(result.data).toMatchObject({
-      clusterId: "ckc01",
+      clusterId: "example-cluster-1",
       name: "High CPU",
       description: "CPU threshold alert",
       query: "SELECT 95 AS cpu_usage",
@@ -51,7 +51,7 @@ describe("alert form validation helpers", () => {
   it("rejects invalid numeric threshold values before API submission", () => {
     const formData = {
       ...emptyForm(),
-      cluster: "ckc01",
+      cluster: "example-cluster-1",
       name: "High CPU",
       thresholds: [newThresholdRow("warning", ">=", "abc")],
     };
@@ -78,7 +78,7 @@ describe("alert form validation helpers", () => {
   it("creates query test payload with numeric thresholds", () => {
     const formData = {
       ...emptyForm(),
-      cluster: "ckc01",
+      cluster: "example-cluster-1",
       sqlQuery: "SELECT 1 AS value",
       compareColumn: "",
       thresholds: [newThresholdRow("warning", ">=", "10")],
@@ -88,7 +88,7 @@ describe("alert form validation helpers", () => {
 
     expect(result.success).toBe(true);
     expect(result.data).toEqual({
-      clusterId: "ckc01",
+      clusterId: "example-cluster-1",
       query: "SELECT 1 AS value",
       thresholdColumnName: undefined,
       thresholds: [{ severity: "warning", operator: ">=", value: 10, order: 0 }],
@@ -103,7 +103,7 @@ describe("alert form validation helpers", () => {
     };
     const formData = {
       ...emptyForm(),
-      cluster: "ckc01",
+      cluster: "example-cluster-1",
       name: "",
       sqlQuery: "SELECT 1 AS value",
       compareColumn: "value",
@@ -119,7 +119,7 @@ describe("alert form validation helpers", () => {
     const validResult = parseAlertNotificationTestForm(formData, { ...channel, url: "https://hooks.slack.com/services/test" });
     expect(validResult.success).toBe(true);
     expect(validResult.data).toMatchObject({
-      clusterId: "ckc01",
+      clusterId: "example-cluster-1",
       name: "Test Alert",
       thresholdColumnName: "value",
       channel: {
@@ -157,7 +157,7 @@ describe("alert form validation helpers", () => {
     const threshold = newThresholdRow("warning", ">=", "abc");
     const formData = {
       ...emptyForm(),
-      cluster: "ckc01",
+      cluster: "example-cluster-1",
       name: "Threshold Alert",
       sqlQuery: "SELECT 1 AS value",
       thresholds: [threshold],

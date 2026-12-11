@@ -11,7 +11,7 @@ describe('buildThresholdFilteredQuery', () => {
   database,
   table,
   absolute_delay
-FROM clusterAllReplicas('ckc02', system.replicas)
+FROM clusterAllReplicas('example-cluster-2', system.replicas)
 WHERE absolute_delay > 0
   AND is_readonly = 0
   AND is_session_expired = 0
