@@ -1,7 +1,6 @@
 import { logger } from "@/lib/utils/logger";
 import { NextResponse } from 'next/server';
 import { executeClickHouseQuery } from '@/lib/clickhouse/index';
-import { quoteString } from '@/lib/clickhouse/utils';
 import { withClusterAccess } from '@/lib/auth/middleware';
 
 /**
@@ -20,7 +19,7 @@ export const GET = withClusterAccess(
 
       // Target cluster for clusterAllReplicas: use if parameter is provided, otherwise auto-detect
       const clusterExpr = clusterName
-        ? quoteString(clusterName)
+        ? '{cluster:String}'
         : `(SELECT cluster FROM system.clusters WHERE is_local = 1 LIMIT 1)`;
 
       // Always query databases from all nodes via clusterAllReplicas
@@ -44,7 +43,7 @@ export const GET = withClusterAccess(
         ORDER BY total_bytes DESC
       `;
 
-      const databases = await executeClickHouseQuery(id, query, undefined, userId);
+      const databases = await executeClickHouseQuery(id, query, clusterName ? { cluster: clusterName } : undefined, userId);
 
       // Cache for 5 minutes since the database list rarely changes
       const response = NextResponse.json({

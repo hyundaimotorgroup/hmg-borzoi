@@ -1,3 +1,7 @@
+import { escapeSqlString } from '../utils';
+
+export { escapeSqlString };
+
 const DEFAULT_CLUSTER_EXPR = '(SELECT cluster FROM system.clusters WHERE is_local = 1 LIMIT 1)';
 
 const MONITORING_QUERY_PATTERNS = [
@@ -8,10 +12,6 @@ const MONITORING_QUERY_PATTERNS = [
   'system.part_log',
   'system.trace_log',
 ];
-
-export function escapeSqlString(value: string): string {
-  return value.replace(/'/g, "''");
-}
 
 export function systemTableExpr(table: string): string {
   return `system.${table}`;

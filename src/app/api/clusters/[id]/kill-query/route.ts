@@ -7,13 +7,13 @@ import { logger } from '@/lib/utils/logger';
 
 export const POST = withClusterAccess(async (request: NextRequest, { params }, user) => {
   try {
-    if (!(await hasRole(user.id, ["admin", "developer"]))) {
+    if (!(await hasRole(user, ["admin", "developer"]))) {
       return NextResponse.json({ error: 'Forbidden: Only admins and developers may kill queries' }, { status: 403 });
     }
 
     const { id } = await params;
     const body = await request.json() as { queryId?: string };
-    const queryId = body.queryId?.trim();
+    const queryId = typeof body?.queryId === 'string' ? body.queryId.trim() : '';
 
     if (!queryId) {
       return NextResponse.json({ error: 'queryId is required' }, { status: 400 });
@@ -29,10 +29,10 @@ export const POST = withClusterAccess(async (request: NextRequest, { params }, u
       const processRows = await executeClickHouseQuery<{ initial_query_id: string }>(
         id,
         clusterName
-          ? `SELECT initial_query_id FROM clusterAllReplicas(${quoteString(clusterName)}, system.processes) WHERE query_id = ${quoteString(queryId)} LIMIT 1`
-          : `SELECT initial_query_id FROM system.processes WHERE query_id = ${quoteString(queryId)} LIMIT 1`,
-        undefined,
-        user?.id
+          ? `SELECT initial_query_id FROM clusterAllReplicas({cluster:String}, system.processes) WHERE query_id = {queryId:String} LIMIT 1`
+          : `SELECT initial_query_id FROM system.processes WHERE query_id = {queryId:String} LIMIT 1`,
+        { queryId, ...(clusterName && { cluster: clusterName }) },
+        user.id
       );
       initialQueryId = processRows?.[0]?.initial_query_id;
     } catch {
@@ -42,14 +42,13 @@ export const POST = withClusterAccess(async (request: NextRequest, { params }, u
     const targetQueryIds = Array.from(new Set(
       [queryId, initialQueryId].filter((v): v is string => !!v)
     ));
-    const queryIdsClause = targetQueryIds.map(qid => quoteString(qid)).join(', ');
 
     const killSql = clusterName
-      ? `KILL QUERY ON CLUSTER ${quoteString(clusterName)} WHERE query_id IN (${queryIdsClause})`
-      : `KILL QUERY WHERE query_id IN (${queryIdsClause})`;
+      ? `KILL QUERY ON CLUSTER ${quoteString(clusterName)} WHERE query_id IN {targetQueryIds:Array(String)}`
+      : `KILL QUERY WHERE query_id IN {targetQueryIds:Array(String)}`;
 
     const rows = await executeClickHouseQuery<{ kill_status: string; query_id: string }>(
-      id, killSql, undefined, user?.id
+      id, killSql, { targetQueryIds }, user.id
     );
 
     if (!rows) {

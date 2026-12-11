@@ -152,12 +152,12 @@ ORDER BY value DESC, last_error_time DESC
       ];
       if (componentRaw) {
         whereConditions.push(
-          `positionCaseInsensitiveUTF8(logger_name, '${escapeSqlString(componentRaw)}') > 0`
+          `positionCaseInsensitiveUTF8(logger_name, {component:String}) > 0`
         );
       }
       if (searchRaw) {
         whereConditions.push(
-          `positionCaseInsensitiveUTF8(message, '${escapeSqlString(searchRaw)}') > 0`
+          `positionCaseInsensitiveUTF8(message, {search:String}) > 0`
         );
       }
 
@@ -190,17 +190,18 @@ LIMIT ${pageSize} OFFSET ${offset}
 SETTINGS skip_unavailable_shards = 1
 `;
 
+      const queryParams = { component: componentRaw, search: searchRaw };
       const [countRows, itemRows] = await Promise.all([
         executeClickHouseQuery<Record<string, unknown>>(
           cluster.id,
           countQuery,
-          undefined,
+          queryParams,
           undefined
         ),
         executeClickHouseQuery<Record<string, unknown>>(
           cluster.id,
           itemsQuery,
-          undefined,
+          queryParams,
           undefined
         ),
       ]);
@@ -234,7 +235,7 @@ SETTINGS skip_unavailable_shards = 1
       }
       if (userSearch) {
         timeConditions.push(
-          `positionCaseInsensitiveUTF8(user, '${escapeSqlString(userSearch)}') > 0`
+          `positionCaseInsensitiveUTF8(user, {userSearch:String}) > 0`
         );
       }
       const whereClause = timeConditions.join("\nAND ");
@@ -259,12 +260,13 @@ ORDER BY event_time DESC
 LIMIT ${pageSize} OFFSET ${offset}
 `;
 
+      const queryParams = { userSearch };
       const [countRows, itemRows] = await Promise.all([
         executeClickHouseQuery<Record<string, unknown>>(
-          cluster.id, countQuery, undefined, undefined
+          cluster.id, countQuery, queryParams, undefined
         ),
         executeClickHouseQuery<Record<string, unknown>>(
-          cluster.id, itemsQuery, undefined, undefined
+          cluster.id, itemsQuery, queryParams, undefined
         ),
       ]);
 

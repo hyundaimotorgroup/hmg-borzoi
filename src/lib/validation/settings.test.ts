@@ -6,7 +6,7 @@ describe("settings validation", () => {
   it("accepts valid general settings", () => {
     const result = generalSettingsSchema.safeParse({
       appName: "ClickHouse Monitor",
-      defaultCluster: "ckc01",
+      defaultCluster: "example-cluster-1",
       refreshInterval: "60",
       cacheTTL: "60",
       timezone: "UTC",
@@ -19,7 +19,7 @@ describe("settings validation", () => {
   it("rejects invalid cache ttl", () => {
     const result = generalSettingsSchema.safeParse({
       appName: "ClickHouse Monitor",
-      defaultCluster: "ckc01",
+      defaultCluster: "example-cluster-1",
       refreshInterval: "60",
       cacheTTL: "0",
       timezone: "UTC",

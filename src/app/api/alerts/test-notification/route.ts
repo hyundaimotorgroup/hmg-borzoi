@@ -81,7 +81,7 @@ export const POST = withRole(async (request, _context, user) => {
       await schemaClient.close();
     }
 
-    const filteredQuery = buildThresholdFilteredQuery(originalQuery, {
+    const { query: filteredQuery, queryParams } = buildThresholdFilteredQuery(originalQuery, {
       columnName: parsedBody.thresholdColumnName,
       thresholds: parsedBody.thresholds.map((threshold) => ({
         operator: threshold.operator,
@@ -89,7 +89,7 @@ export const POST = withRole(async (request, _context, user) => {
       })),
     });
 
-    const filteredData = await executeQuery(parsedBody.clusterId, filteredQuery, user.id);
+    const filteredData = await executeQuery(parsedBody.clusterId, filteredQuery, user.id, queryParams);
     const queryResult = parseResult(filteredData);
 
     let matchedSeverity: string | null = null;

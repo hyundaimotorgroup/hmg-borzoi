@@ -1,3 +1,4 @@
+import { getTrustedClientIp } from '@/lib/auth/client-ip';
 import { logger } from "@/lib/utils/logger";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
@@ -49,9 +50,7 @@ export async function POST(request: NextRequest) {
       },
     });
 
-    const ipAddress = request.headers.get("x-forwarded-for")?.split(",")[0] ||
-                       request.headers.get("x-real-ip") ||
-                       "unknown";
+    const ipAddress = getTrustedClientIp(request.headers) ?? "unknown";
     const userAgent = request.headers.get("user-agent") || "unknown";
 
     const { token: sessionToken, expiresAt } = await createSession(user.id, {

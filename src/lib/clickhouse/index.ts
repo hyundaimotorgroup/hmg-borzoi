@@ -218,6 +218,7 @@ export async function createClickHouseClient(
         password: credentials.password,
         database: 'system',
         request_timeout: 60000,
+        use_multipart_params_auto: true,
         keep_alive: {
           idle_socket_ttl: 300_000,
         },

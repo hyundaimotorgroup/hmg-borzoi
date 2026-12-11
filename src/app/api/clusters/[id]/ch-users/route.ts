@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { executeClickHouseQuery, executeClickHouseCommand } from "@/lib/clickhouse/index";
 import { UserDDL } from "@/lib/clickhouse/queries/ddl";
 import { quoteString } from "@/lib/clickhouse/utils";
-import { withClusterAccess, withAudit } from "@/lib/auth/middleware";
+import { withClusterAccess, withClusterAdmin, withAudit } from "@/lib/auth/middleware";
 import { hasRole } from "@/lib/auth/permissions";
 import { logSqlCommandAudit } from "@/lib/auth/audit";
 import { logger } from "@/lib/utils/logger";
@@ -30,7 +30,7 @@ interface CHUserDirectGrant {
  * GET /api/clusters/[id]/ch-users
  * Cluster ClickHouse
  */
-export const GET = withClusterAccess(
+export const GET = withClusterAdmin(
   async (
     request,
     { params },
@@ -247,7 +247,7 @@ export const POST = withClusterAccess(
         } = parsed.data;
 
         if (typeof sqlQuery === "string" && sqlQuery.trim()) {
-          if (!(await hasRole(user.id, ["admin"]))) {
+          if (!(await hasRole(user, ["admin"]))) {
             return NextResponse.json(
               { error: "Forbidden: Only admins may execute raw user SQL" },
               { status: 403 }
@@ -320,7 +320,7 @@ export const POST = withClusterAccess(
           );
         }
 
-        if (!(await hasRole(user.id, ["admin"]))) {
+        if (!(await hasRole(user, ["admin"]))) {
           return NextResponse.json(
             { error: "Forbidden: Only admins may create users" },
             { status: 403 }
@@ -434,7 +434,7 @@ export const PUT = withClusterAccess(
         logger.debug(`[DEBUG PUT] username: "${username}", hasPassword: ${!!password}, roles: ${roles?.length ?? 0}, profiles: ${profiles?.length ?? 0}`);
 
         if (typeof sqlQuery === "string" && sqlQuery.trim()) {
-          if (!(await hasRole(user.id, ["admin"]))) {
+          if (!(await hasRole(user, ["admin"]))) {
             return NextResponse.json(
               { error: "Forbidden: Only admins may execute raw user SQL" },
               { status: 403 }
@@ -507,7 +507,7 @@ export const PUT = withClusterAccess(
           );
         }
 
-        if (!(await hasRole(user.id, ["admin"]))) {
+        if (!(await hasRole(user, ["admin"]))) {
           return NextResponse.json(
             { error: "Forbidden: Only admins may update users" },
             { status: 403 }
@@ -650,7 +650,7 @@ export const DELETE = withClusterAccess(
       user
     ) => {
       try {
-        if (!(await hasRole(user.id, ["admin"]))) {
+        if (!(await hasRole(user, ["admin"]))) {
           return NextResponse.json(
             { error: "Forbidden: Only admins may delete users" },
             { status: 403 }

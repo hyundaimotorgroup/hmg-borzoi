@@ -3,7 +3,7 @@
 import { useState, useEffect } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent } from "react";
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname } from "next/navigation";
 import {
   LayoutDashboard,
   Server,
@@ -28,20 +28,13 @@ import { useSidebar } from "@/contexts/SidebarContext";
 
 export function SidebarNav() {
   const pathname = usePathname();
-  const router = useRouter();
-  const { user, loading, logout, canAccessManagement, canAccessAlerts, queryEditorEnabled } = useAuth();
+  const { user, logout, canAccessManagement, canAccessAlerts, queryEditorEnabled } = useAuth();
   const { clearSelectedClusterId } = useSelectedCluster();
   const { isExpanded, expand: expandSidebar, collapse: collapseSidebar } = useSidebar();
   const [mounted, setMounted] = useState(false);
   const [expandedMenus, setExpandedMenus] = useState<Set<string>>(new Set());
 
   useEffect(() => { setMounted(true); }, []);
-
-  useEffect(() => {
-    if (!loading && !user && pathname !== "/login") {
-      router.push("/login");
-    }
-  }, [user, loading, pathname, router]);
 
   useEffect(() => {
     if (pathname.startsWith("/clusters") || pathname.startsWith("/ch-users") ||

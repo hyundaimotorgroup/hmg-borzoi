@@ -1,3 +1,4 @@
+import { getTrustedClientIp } from '@/lib/auth/client-ip';
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { AuthorizationResponseError } from "openid-client";
@@ -9,7 +10,7 @@ import {
   getConfiguredAppOrigin,
   isIdentifierClaimVerified,
   resolveIdentifier,
-  sanitizeReturnTo,
+  resolveReturnTo,
 } from "@/lib/auth/oidc-config";
 import { getOidcConfiguration, exchangeAuthorizationCode } from "@/lib/auth/oidc-client";
 import { resolveSsoUser, ensureAdminPrivileges } from "@/lib/auth/oidc-provision";
@@ -140,7 +141,7 @@ export async function GET(request: NextRequest) {
     await ensureAdminPrivileges(user, settings.adminEmails);
 
     const ipAddress =
-      request.headers.get("x-forwarded-for")?.split(",")[0] || request.headers.get("x-real-ip") || "unknown";
+      getTrustedClientIp(request.headers) ?? "unknown";
     const userAgent = request.headers.get("user-agent") || "unknown";
 
     // tokens.id_token: the raw ID Token JWT, stored (encrypted) on the
@@ -174,8 +175,9 @@ export async function GET(request: NextRequest) {
     // the cookie is httpOnly but still client-supplied data (cookie-tossing from
     // a sibling subdomain, or a future bug in `start`, could hand us something
     // unsafe) — the redirect target must never leave this origin.
-    const returnTo = sanitizeReturnTo(txn.returnTo);
-    const response = NextResponse.redirect(new URL(returnTo, getConfiguredAppOrigin() ?? request.url));
+    const appOrigin = new URL(settings.redirectUri).origin;
+    const target = resolveReturnTo(txn.returnTo, appOrigin) ?? new URL("/", appOrigin);
+    const response = NextResponse.redirect(target);
     response.cookies.delete({ name: TXN_COOKIE, path: TXN_COOKIE_PATH });
 
     response.cookies.set("app_session", sessionToken, {

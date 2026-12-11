@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { executeClickHouseQuery } from "@/lib/clickhouse/index";
 import { DDLQueries } from "@/lib/clickhouse/queries/ddl";
-import { withClusterAccess } from "@/lib/auth/middleware";
+import { withClusterAdmin } from "@/lib/auth/middleware";
 import { formatSQL, formatGrantsList } from "@/lib/utils/sql-formatter";
 import { logger } from "@/lib/utils/logger";
 
@@ -12,7 +12,7 @@ import { logger } from "@/lib/utils/logger";
  *
  * Retrieves ClickHouse DDL
  */
-export const GET = withClusterAccess(
+export const GET = withClusterAdmin(
   async (
     request: NextRequest,
     { params }: { params: Promise<Record<string, string>> },

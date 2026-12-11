@@ -29,7 +29,7 @@ describe("alert validation helpers", () => {
 
   it("keeps enabled and result display defaults for alert creation", () => {
     const result = alertRuleApiCreateSchema.parse({
-      clusterId: "ckc01",
+      clusterId: "example-cluster-1",
       name: "High CPU",
       query: "SELECT value FROM metrics",
       checkIntervalMinutes: 5,
@@ -54,7 +54,7 @@ describe("alert validation helpers", () => {
 
   it("extracts indexed notification channel issues", () => {
     const result = alertRuleApiCreateSchema.safeParse({
-      clusterId: "ckc01",
+      clusterId: "example-cluster-1",
       name: "High CPU",
       query: "SELECT value FROM metrics",
       checkIntervalMinutes: 5,
@@ -71,7 +71,7 @@ describe("alert validation helpers", () => {
 
   it("extracts single test-notification channel issues as first channel", () => {
     const result = alertNotificationTestSchema.safeParse({
-      clusterId: "ckc01",
+      clusterId: "example-cluster-1",
       name: "High CPU",
       query: "SELECT value FROM metrics",
       thresholds: [{ severity: "warning", operator: ">=", value: 80, order: 0 }],
@@ -95,9 +95,9 @@ describe("alert validation helpers", () => {
 
   it("allows SELECT queries referencing columns containing forbidden substrings", () => {
     const result = alertRuleTestSchema.safeParse({
-      clusterId: "ckc02",
+      clusterId: "example-cluster-2",
       query:
-        "SELECT max(dateDiff('second', query_create_time, now())) as oldest_pending_ddl_seconds FROM system.distributed_ddl_queue WHERE cluster = 'ckc02' AND status IN ('Inactive', 'Active', 'Unknown')",
+        "SELECT max(dateDiff('second', query_create_time, now())) as oldest_pending_ddl_seconds FROM system.distributed_ddl_queue WHERE cluster = 'example-cluster-2' AND status IN ('Inactive', 'Active', 'Unknown')",
       thresholds: [{ severity: "warning", operator: ">=", value: 60, order: 0 }],
     });
 
@@ -106,7 +106,7 @@ describe("alert validation helpers", () => {
 
   it("still rejects queries containing standalone forbidden keywords", () => {
     const result = alertRuleTestSchema.safeParse({
-      clusterId: "ckc02",
+      clusterId: "example-cluster-2",
       query: "SELECT 1; DROP TABLE metrics",
       thresholds: [{ severity: "warning", operator: ">=", value: 60, order: 0 }],
     });

@@ -42,7 +42,9 @@ export function getOidcSettings(): OidcSettings | null {
   // is actually mounted at).
   let redirectUri: string;
   try {
-    redirectUri = new URL("/api/auth/oidc/callback", baseUrl).toString();
+    const origin = getConfiguredAppOrigin();
+    if (!origin) throw new Error("Expected an HTTP(S) URL");
+    redirectUri = new URL("/api/auth/oidc/callback", origin).toString();
   } catch {
     throw new Error(`AUTH_OIDC_BASE_URL is not a valid absolute URL: ${baseUrl}`);
   }
@@ -159,7 +161,8 @@ export function getConfiguredAppOrigin(): string | null {
     return null;
   }
   try {
-    return new URL(baseUrl).origin;
+    const url = new URL(baseUrl);
+    return url.protocol === "https:" || url.protocol === "http:" ? url.origin : null;
   } catch {
     return null;
   }
@@ -170,9 +173,22 @@ export function getConfiguredAppOrigin(): string | null {
  * `returnTo` round-trips through a cookie the user's browser controls, so an
  * unrestricted value would be an open-redirect vector.
  */
-export function sanitizeReturnTo(raw: string | null | undefined): string {
-  if (!raw || !raw.startsWith("/") || raw.startsWith("//") || raw.startsWith("/\\")) {
-    return "/";
+export function resolveReturnTo(raw: string | null | undefined, appOrigin: string): URL | null {
+  if (!raw?.startsWith("/") || raw.startsWith("//")) return null;
+
+  try {
+    const appUrl = new URL(appOrigin);
+    if (appUrl.protocol !== "http:" && appUrl.protocol !== "https:") return null;
+
+    const target = new URL(raw, appUrl.origin);
+    if (target.origin !== appUrl.origin || target.pathname.startsWith("//")) return null;
+    return target;
+  } catch {
+    return null;
   }
-  return raw;
+}
+
+export function sanitizeReturnTo(raw: string | null | undefined, appOrigin = "https://borzoi.invalid"): string {
+  const target = resolveReturnTo(raw, appOrigin);
+  return target ? target.pathname + target.search + target.hash : "/";
 }

@@ -1,3 +1,4 @@
+import { getTrustedClientIp } from '@/lib/auth/client-ip';
 import { logger } from "@/lib/utils/logger";
 /**
  * Audit log utility
@@ -78,7 +79,7 @@ export async function logSqlCommandAudit(params: {
     resourceType: params.resourceType,
     resourceId: params.resourceId,
     details: JSON.stringify({ commandTypes: params.commandTypes }),
-    ipAddress: params.request.headers.get('x-forwarded-for') || params.request.headers.get('x-real-ip') || 'unknown',
+    ipAddress: getTrustedClientIp(params.request.headers) ?? 'unknown',
     userAgent: params.request.headers.get('user-agent') || 'unknown',
     success: params.success,
     errorMessage: params.success ? undefined : 'ClickHouse SQL execution failed',

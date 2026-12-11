@@ -1,10 +1,13 @@
+import { setTimeout as delay } from 'node:timers/promises';
+import { getTrustedClientIp } from '@/lib/auth/client-ip';
 import { logger } from "@/lib/utils/logger";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { cookies } from "next/headers";
+import { reservePasswordLogin } from "@/lib/auth/login-rate-limit";
 import bcrypt from "bcrypt";
 import { loginSchema, parseRequestJson } from "@/lib/validation";
-import { createSession } from "@/lib/auth/session-store";
+import { createSession, PasswordChangedDuringLoginError } from "@/lib/auth/session-store";
 import { isSsoEnabled, isSecureCookieRequired } from "@/lib/feature-flags";
 
 // Pre-computed once at process start. Compared against on a nonexistent-email
@@ -26,42 +29,30 @@ export async function POST(request: NextRequest) {
       return parsed.response;
     }
     const { email, password } = parsed.data;
-
- //
-    const user = await prisma.user.findUnique({
-      where: { email },
-    });
-
-    if (!user || !user.password) {
-      // Burn the same bcrypt.compare() cost as the real path below so this
-      // response isn't measurably faster (would leak whether the email exists).
-      // A user with no password (SSO-only account) must also fail here rather
-      // than throw — bcrypt.compare() requires a string hash to compare against.
-      await bcrypt.compare(password, DUMMY_PASSWORD_HASH);
-      return NextResponse.json(
-        { error: "Invalid email or password." },
-        { status: 401 }
-      );
+    const clientIp = getTrustedClientIp(request.headers);
+    const retryAfter = await reservePasswordLogin(email, clientIp);
+    const user = await prisma.user.findUnique({ where: { email } });
+    const isValidPassword = await bcrypt.compare(password, user?.password || DUMMY_PASSWORD_HASH);
+    if (!user?.password || !isValidPassword) {
+      // Throttle failed attempts while keeping valid credentials usable, even
+      // when an account or a shared trusted IP has reached its limit.
+      if (retryAfter !== null) {
+        await delay(1000);
+        return NextResponse.json(
+          { error: "Too many login attempts. Try again later." },
+          { status: 429, headers: { "Retry-After": String(retryAfter) } },
+        );
+      }
+      return NextResponse.json({ error: "Invalid email or password." }, { status: 401 });
     }
 
- // bcrypt
-    const isValidPassword = await bcrypt.compare(password, user.password);
-
-    if (!isValidPassword) {
-      return NextResponse.json(
-        { error: "Invalid email or password." },
-        { status: 401 }
-      );
-    }
-
-    const ipAddress = request.headers.get("x-forwarded-for")?.split(",")[0] ||
-                       request.headers.get("x-real-ip") ||
-                       "unknown";
+    const ipAddress = clientIp ?? "unknown";
     const userAgent = request.headers.get("user-agent") || "unknown";
 
     const { token: sessionToken, expiresAt } = await createSession(user.id, {
       ipAddress,
       userAgent,
+      passwordHash: user.password,
     });
 
     const cookieStore = await cookies();
@@ -107,6 +98,9 @@ export async function POST(request: NextRequest) {
  // 
     return response;
   } catch (error) {
+    if (error instanceof PasswordChangedDuringLoginError) {
+      return NextResponse.json({ error: "Invalid email or password." }, { status: 401 });
+    }
     logger.error("Login error:", error);
     return NextResponse.json(
       { error: "An error occurred during login." },

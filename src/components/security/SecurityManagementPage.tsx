@@ -136,7 +136,12 @@ export function SecurityManagement() {
     if (!selectedUser) return;
 
     try {
-      const updateData: UpdateAppUserInput = { name: userForm.username, email: userForm.email, role: userForm.role };
+      const updateData: UpdateAppUserInput = {
+        name: userForm.username,
+        email: userForm.email,
+        role: userForm.role,
+        clusterAccess: userForm.clusterAccess,
+      };
       if (userForm.password) {
         updateData.password = userForm.password;
       }
@@ -150,19 +155,6 @@ export function SecurityManagement() {
       if (!response.ok) {
         const error = await response.json();
         toast.error(`Failed to update user: ${error.error}`);
-        return;
-      }
-
-      const accessResponse = await fetch(`/api/users/${selectedUser.id}/cluster-access`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ clusterAccess: userForm.clusterAccess }),
-      });
-
-      if (!accessResponse.ok) {
-        const error = await accessResponse.json();
-        logger.error('[handleEditUser] Failed to update cluster access:', error);
-        toast.error(`Failed to update cluster access: ${error.error}`);
         return;
       }
 

@@ -87,7 +87,7 @@ describe('alertRuleApiCreateSchema', () => {
 
   it('accepts slug-based cluster ids used by this app', () => {
     const parsed = alertRuleApiCreateSchema.parse({
-      clusterId: 'ckc02-stg',
+      clusterId: 'example-cluster-2-stg',
       name: 'CPU usage',
       description: 'CPU threshold',
       query: 'SELECT 95 as cpu_usage',
@@ -103,7 +103,7 @@ describe('alertRuleApiCreateSchema', () => {
       enabled: true,
     });
 
-    expect(parsed.clusterId).toBe('ckc02-stg');
+    expect(parsed.clusterId).toBe('example-cluster-2-stg');
   });
 
   it('rejects the all-clusters sentinel as a cluster id', () => {

@@ -1,50 +1,42 @@
-import dns from "dns";
-import net from "net";
-import type { LookupFunction } from "net";
+import dns from "node:dns";
+import { BlockList, isIP, SocketAddress, type LookupFunction } from "node:net";
 
-function isPrivateIPv4(ip: string): boolean {
-  const parts = ip.split(".").map(Number);
-  if (parts.length !== 4 || parts.some((p) => Number.isNaN(p) || p < 0 || p > 255)) {
-    return true;
-  }
-  const [a, b, c] = parts;
+const blockedIpv4 = new BlockList();
+blockedIpv4.addSubnet("0.0.0.0", 8);
+blockedIpv4.addSubnet("10.0.0.0", 8);
+blockedIpv4.addSubnet("100.64.0.0", 10);
+blockedIpv4.addSubnet("127.0.0.0", 8);
+blockedIpv4.addSubnet("169.254.0.0", 16);
+blockedIpv4.addSubnet("172.16.0.0", 12);
+blockedIpv4.addSubnet("192.0.0.0", 24);
+blockedIpv4.addSubnet("192.0.2.0", 24);
+blockedIpv4.addSubnet("192.88.99.0", 24);
+blockedIpv4.addSubnet("192.168.0.0", 16);
+blockedIpv4.addSubnet("198.18.0.0", 15);
+blockedIpv4.addSubnet("198.51.100.0", 24);
+blockedIpv4.addSubnet("203.0.113.0", 24);
+blockedIpv4.addSubnet("224.0.0.0", 3);
 
-  if (a === 0) return true; // 0.0.0.0/8 "this network"
-  if (a === 10) return true; // 10.0.0.0/8 private
-  if (a === 127) return true; // 127.0.0.0/8 loopback
-  if (a === 100 && b >= 64 && b <= 127) return true; // 100.64.0.0/10 carrier-grade NAT
-  if (a === 169 && b === 254) return true; // 169.254.0.0/16 link-local (cloud metadata: 169.254.169.254)
-  if (a === 172 && b >= 16 && b <= 31) return true; // 172.16.0.0/12 private
-  if (a === 192 && b === 168) return true; // 192.168.0.0/16 private
-  if (a === 192 && b === 0 && c === 0) return true; // 192.0.0.0/24 IETF protocol assignments
-  if (a === 192 && b === 0 && c === 2) return true; // 192.0.2.0/24 TEST-NET-1
-  if (a === 198 && (b === 18 || b === 19)) return true; // 198.18.0.0/15 benchmarking
-  if (a === 198 && b === 51 && c === 100) return true; // 198.51.100.0/24 TEST-NET-2
-  if (a === 203 && b === 0 && c === 113) return true; // 203.0.113.0/24 TEST-NET-3
-  if (a >= 224) return true; // 224.0.0.0/4 multicast, 240.0.0.0/4 reserved, 255.255.255.255 broadcast
+const globalIpv6 = new BlockList();
+globalIpv6.addSubnet("2000::", 3, "ipv6");
 
-  return false;
-}
-
-function isPrivateIPv6(ip: string): boolean {
-  const normalized = ip.toLowerCase();
-
-  if (normalized === "::1" || normalized === "::") return true; // loopback / unspecified
-  if (/^fe[89ab][0-9a-f]:/.test(normalized)) return true; // fe80::/10 link-local
-  if (/^f[cd][0-9a-f]{2}:/.test(normalized)) return true; // fc00::/7 unique local
-  if (normalized.startsWith("ff")) return true; // ff00::/8 multicast
-
-  const mapped = normalized.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/);
-  if (mapped) return isPrivateIPv4(mapped[1]);
-
-  return false;
-}
+const blockedIpv6 = new BlockList();
+blockedIpv6.addSubnet("2001::", 23, "ipv6"); // protocol and transition assignments
+blockedIpv6.addSubnet("2001:db8::", 32, "ipv6"); // documentation
+blockedIpv6.addSubnet("2002::", 16, "ipv6"); // 6to4
+blockedIpv6.addSubnet("3fff::", 20, "ipv6"); // documentation
 
 export function isPrivateOrReservedIp(ip: string): boolean {
-  const version = net.isIP(ip);
-  if (version === 4) return isPrivateIPv4(ip);
-  if (version === 6) return isPrivateIPv6(ip);
-  return true;
+  const family = isIP(ip);
+  if (family === 4) return blockedIpv4.check(ip);
+  if (family !== 6 || ip.includes("%")) return true;
+
+  const normalized = new SocketAddress({ address: ip, family: "ipv6" }).address;
+  if (normalized.startsWith("::ffff:")) {
+    const ipv4 = normalized.slice("::ffff:".length);
+    return isIP(ipv4) !== 4 || blockedIpv4.check(ipv4);
+  }
+  return !globalIpv6.check(normalized, "ipv6") || blockedIpv6.check(normalized, "ipv6");
 }
 
 /**
@@ -55,7 +47,7 @@ export function isPrivateOrReservedIp(ip: string): boolean {
  * guard against DNS-rebinding style bypasses.
  */
 export async function isPrivateOrReservedHost(hostname: string): Promise<boolean> {
-  const directIpVersion = net.isIP(hostname);
+  const directIpVersion = isIP(hostname);
   if (directIpVersion) {
     return isPrivateOrReservedIp(hostname);
   }

@@ -3,21 +3,16 @@
  */
 
 import { prisma } from '@/lib/prisma';
-import { AppRole } from '@/types/auth';
+import type { AppRole, SessionUser } from '@/types/auth';
 
-/**
- * Check whether a user has a specific role
- * @param userId User ID
- * @param allowedRoles List of allowed roles
- * @returns boolean
- */
-export async function hasRole(userId: string, allowedRoles: AppRole[]): Promise<boolean> {
-  const user = await prisma.user.findUnique({
-    where: { id: userId },
+export async function hasRole(user: SessionUser, allowedRoles: AppRole[]): Promise<boolean> {
+  // A request may lose a role after authentication, but cannot gain one.
+  if (!allowedRoles.some((role) => user.role === role)) return false;
+  const current = await prisma.user.findUnique({
+    where: { id: user.id },
     select: { role: true },
   });
-
-  return user ? allowedRoles.includes(user.role as AppRole) : false;
+  return allowedRoles.some((role) => current?.role === role);
 }
 
 /**

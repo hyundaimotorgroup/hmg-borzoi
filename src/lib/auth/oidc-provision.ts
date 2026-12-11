@@ -119,33 +119,43 @@ export async function ensureAdminPrivileges(user: ProvisionedUser, adminEmails: 
     return;
   }
 
-  const [clusters, existingAccess] = await Promise.all([
-    prisma.cluster.findMany({ select: { id: true, username: true, password: true } }),
-    prisma.userClusterAccess.findMany({ where: { userId: user.id }, select: { clusterId: true } }),
-  ]);
+  const missingClusters = await prisma.$transaction(async (tx) => {
+    const [current] = await tx.$queryRaw<Array<{ email: string; role: string; ssoAdminGrantedAt: Date | null }>>`
+      SELECT "email", "role", "ssoAdminGrantedAt" FROM "User" WHERE "id" = ${user.id} FOR UPDATE
+    `;
+    if (!current || current.ssoAdminGrantedAt || !adminEmails.has(current.email.toLowerCase())) return [];
 
-  const existingClusterIds = new Set(existingAccess.map((access) => access.clusterId));
-  const missingClusters = clusters.filter((cluster) => !existingClusterIds.has(cluster.id));
+    const [clusters, existingAccess] = await Promise.all([
+      tx.cluster.findMany({ select: { id: true, username: true, password: true } }),
+      tx.userClusterAccess.findMany({ where: { userId: user.id }, select: { clusterId: true } }),
+    ]);
+    const existingClusterIds = new Set(existingAccess.map((access) => access.clusterId));
+    const missing = clusters.filter((cluster) => !existingClusterIds.has(cluster.id));
 
-  await prisma.$transaction([
-    prisma.user.update({
+    const grantedAt = new Date();
+    await tx.user.update({
       where: { id: user.id },
-      data: { role: "admin", ssoAdminGrantedAt: new Date() },
-    }),
-    ...(missingClusters.length > 0
-      ? [
-          prisma.userClusterAccess.createMany({
-            data: missingClusters.map((cluster) => ({
-              userId: user.id,
-              clusterId: cluster.id,
-              chUsername: cluster.username,
-              chPassword: cluster.password,
-            })),
-            skipDuplicates: true,
-          }),
-        ]
-      : []),
-  ]);
+      data: { role: "admin", ssoAdminGrantedAt: grantedAt },
+    });
+    if (missing.length > 0) {
+      await tx.userClusterAccess.createMany({
+        data: missing.map((cluster) => ({
+          userId: user.id,
+          clusterId: cluster.id,
+          chUsername: cluster.username,
+          chPassword: cluster.password,
+        })),
+        skipDuplicates: true,
+      });
+    }
+    if (current.role !== "admin") {
+      await tx.session.updateMany({
+        where: { userId: user.id, revokedAt: null },
+        data: { revokedAt: grantedAt, revokedReason: "role_changed" },
+      });
+    }
+    return missing;
+  });
 
   for (const cluster of missingClusters) {
     credentialCache.invalidate(user.id, cluster.id);

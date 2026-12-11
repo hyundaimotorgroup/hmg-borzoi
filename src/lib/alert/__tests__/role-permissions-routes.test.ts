@@ -89,9 +89,7 @@ describe('alert mutation roles', () => {
     const response = await invoke(operation);
     expect(response.status).toBe(403);
     expect(await response.json()).toEqual({ error: 'Forbidden: Insufficient permissions' });
-    expect(mocks.prisma.user.findUnique).toHaveBeenCalledWith({
-      where: { id: 'user1' }, select: { role: true },
-    });
+    expect(mocks.prisma.user.findUnique).not.toHaveBeenCalled();
     expectNoMutations();
     expect(mocks.validateQuery).not.toHaveBeenCalled();
     expect(mocks.checkHosts).not.toHaveBeenCalled();
@@ -114,6 +112,12 @@ describe('alert mutation roles', () => {
 
   it.each(operations)('uses the current DB role after a developer session is demoted for $name', async (operation) => {
     signIn('developer', 'viewer');
+    expect((await invoke(operation)).status).toBe(403);
+    expectNoMutations();
+  });
+
+  it.each(operations)('does not grant a request a role added after authentication for %s', async (operation) => {
+    signIn('viewer', 'admin');
     expect((await invoke(operation)).status).toBe(403);
     expectNoMutations();
   });

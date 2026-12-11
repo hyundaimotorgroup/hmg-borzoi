@@ -70,7 +70,7 @@ export const GET = withClusterAccess(async (request, { params }, user) => {
       const totalRows = await executeClickHouseQuery<{ total: number | string }>(
         id,
         ClickHouseQueries.getRecentQueriesCount(resolvedRange, search),
-        undefined,
+        search ? { search } : undefined,
         userId
       );
 
@@ -85,7 +85,7 @@ export const GET = withClusterAccess(async (request, { params }, user) => {
           offset,
           searchTerm: search,
         }),
-        undefined,
+        search ? { search } : undefined,
         userId
       );
 

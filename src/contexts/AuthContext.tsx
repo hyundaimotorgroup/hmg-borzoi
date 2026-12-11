@@ -43,6 +43,18 @@ const ACTIVITY_RESYNC_THROTTLE_MS = 60_000;
 // only way this tab finds out before its next real API call 401s.
 const SESSION_REVOCATION_POLL_MS = 20_000;
 
+function getRevocationLoginError(reason: unknown): string | null {
+  switch (reason) {
+    case "superseded":
+      return "session_revoked";
+    case "password_changed":
+    case "role_changed":
+      return reason;
+    default:
+      return null;
+  }
+}
+
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
@@ -54,6 +66,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const lastActivitySyncRef = useRef(0);
 
   const checkSession = useCallback(async () => {
+    function clearSession(reason?: unknown) {
+      setUser(null);
+      setSessionExpiresAt(null);
+      if (window.location.pathname !== "/login") {
+        const loginError = getRevocationLoginError(reason);
+        router.replace(loginError ? `/login?error=${loginError}` : "/login");
+      }
+    }
+
     try {
       const response = await fetch("/api/auth/session");
       if (response.ok) {
@@ -62,17 +83,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setQueryEditorEnabled(data.queryEditorEnabled ?? true);
         setSessionExpiresAt(data.sessionExpiresAt ? new Date(data.sessionExpiresAt) : null);
       } else {
-        setUser(null);
-        setSessionExpiresAt(null);
+        const data = await response.json().catch(() => null);
+        clearSession(data?.reason);
       }
     } catch (error) {
       logger.error("Failed to check session:", error);
-      setUser(null);
-      setSessionExpiresAt(null);
+      clearSession();
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [router]);
 
   // session check
   useEffect(() => {
@@ -220,16 +240,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => clearInterval(interval);
   }, [sessionExpiresAt, logout]);
 
-  // Detects a login elsewhere superseding this tab's session (single-session-
-  // per-account, see createSession() in session-store.ts). Deliberately
-  // narrow: only reacts to reason === "superseded" from GET /api/auth/session
-  // — idle timeout already has the precise, self-timed handler above, and an
-  // ordinary logout is always self-initiated, so neither needs this poll.
-  // Does NOT call logout(): that would also end the IdP session (see
-  // logout()'s own comment), which would be wrong here — a newer session for
-  // this same account is already live elsewhere, and killing the IdP session
-  // out from under it would be an unwanted side effect of a tab that lost the
-  // race, not a real logout.
+  // Revocation clears this tab without signing out other sessions at the IdP.
   useEffect(() => {
     if (!user) {
       return;
@@ -244,14 +255,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           return;
         }
         const data = await response.json().catch(() => null);
-        if (data?.reason !== "superseded") {
-          return;
-        }
+        const error = getRevocationLoginError(data?.reason);
+        if (!error || cancelled) return;
         cancelled = true;
         setUser(null);
         setSessionExpiresAt(null);
-        window.alert("다른 기기 또는 브라우저에서 로그인되어 현재 세션이 종료되었습니다.");
-        router.push("/login?error=session_revoked");
+        if (error === "session_revoked") {
+          window.alert("다른 기기 또는 브라우저에서 로그인되어 현재 세션이 종료되었습니다.");
+        }
+        router.replace(`/login?error=${error}`);
       } catch (error) {
         logger.error("Failed to check session revocation:", error);
       }

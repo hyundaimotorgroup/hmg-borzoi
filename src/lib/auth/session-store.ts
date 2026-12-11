@@ -13,32 +13,41 @@ export function generateSessionToken(): string {
   return crypto.randomBytes(32).toString('hex');
 }
 
-/**
- * Creates a session, first revoking every other active session for this user
- * (single-session-per-account) — used by password login, registration, and
- * the SSO callback alike, so a new login anywhere always invalidates prior
- * ones regardless of which auth method created them. The revoke and the
- * create commit as one transaction so two logins racing each other can't
- * both end up with a live session for the same account.
- */
+export class PasswordChangedDuringLoginError extends Error {
+  constructor() {
+    super('Password changed during login');
+  }
+}
+
+/** Creates a session and revokes older sessions while holding the user's row lock. */
 export async function createSession(
   userId: string,
-  meta?: { ipAddress?: string | null; userAgent?: string | null; idToken?: string | null }
+  meta?: {
+    ipAddress?: string | null;
+    userAgent?: string | null;
+    idToken?: string | null;
+    passwordHash?: string;
+  },
 ): Promise<{ token: string; expiresAt: Date }> {
   const token = generateSessionToken();
   const expiresAt = new Date(Date.now() + getSessionMaxLifetimeMs());
-  // Encrypted at rest (AES-256-GCM, see src/lib/crypto.ts) — some providers
-  // need this raw ID token as id_token_hint on RP-Initiated Logout, so it must
-  // be retrievable, but it's still a bearer credential and shouldn't sit in
-  // the DB in plaintext.
+  // Some SSO providers need the raw ID token as an id_token_hint on logout.
   const encryptedIdToken = meta?.idToken ? await encryptSecret(meta.idToken) : null;
 
-  await prisma.$transaction([
-    prisma.session.updateMany({
+  await prisma.$transaction(async (tx) => {
+    const [user] = await tx.$queryRaw<Array<{ password: string | null }>>`
+      SELECT "password" FROM "User" WHERE "id" = ${userId} FOR UPDATE
+    `;
+    if (!user) throw new Error('Session user no longer exists');
+    if (meta?.passwordHash !== undefined && user.password !== meta.passwordHash) {
+      throw new PasswordChangedDuringLoginError();
+    }
+
+    await tx.session.updateMany({
       where: { userId, revokedAt: null },
       data: { revokedAt: new Date(), revokedReason: 'superseded' },
-    }),
-    prisma.session.create({
+    });
+    await tx.session.create({
       data: {
         tokenHash: hashToken(token),
         userId,
@@ -47,8 +56,8 @@ export async function createSession(
         userAgent: meta?.userAgent ?? null,
         idToken: encryptedIdToken,
       },
-    }),
-  ]);
+    });
+  });
 
   return { token, expiresAt };
 }
@@ -68,17 +77,17 @@ export async function getSessionUser(token: string): Promise<SessionUser | null>
     return null;
   }
 
-  const session = await prisma.session.findUnique({
-    where: { tokenHash: hashToken(token) },
-    select: {
-      expiresAt: true,
-      revokedAt: true,
-      lastActivityAt: true,
-      user: {
-        select: { id: true, email: true, name: true, role: true },
-      },
-    },
-  });
+  // Read the revocation and role in one database snapshot.
+  const [session] = await prisma.$queryRaw<Array<SessionUser & {
+    expiresAt: Date;
+    revokedAt: Date | null;
+    lastActivityAt: Date;
+  }>>`
+    SELECT u."id", u."email", u."name", u."role", s."expiresAt", s."revokedAt", s."lastActivityAt"
+    FROM "Session" s
+    JOIN "User" u ON u."id" = s."userId"
+    WHERE s."tokenHash" = ${hashToken(token)}
+  `;
 
   if (!session || session.revokedAt || session.expiresAt < new Date()) {
     return null;
@@ -95,7 +104,8 @@ export async function getSessionUser(token: string): Promise<SessionUser | null>
     return null;
   }
 
-  return session.user;
+  const { id, email, name, role } = session;
+  return { id, email, name, role };
 }
 
 export interface SessionOwner {
