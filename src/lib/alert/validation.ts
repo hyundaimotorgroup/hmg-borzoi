@@ -7,13 +7,7 @@ import {
   type AlertThresholdLevel,
 } from './thresholds';
 import { findForbiddenKeyword, hasMultipleStatements } from './query-policy';
-
-// Alert bodies can embed query results, so plaintext HTTP would expose that
-// data on the wire. Only opt in for a known internal/dev endpoint via env var —
-// and never in production, where a misconfigured env var must not silently
-// downgrade every webhook to plaintext.
-const ALLOW_INSECURE_WEBHOOKS =
-  process.env.NODE_ENV !== 'production' && process.env.ALERT_ALLOW_INSECURE_WEBHOOKS === 'true';
+import { isAllowedWebhookProtocol } from './webhook-protocol';
 
 export const notificationChannelSchema = z
   .object({
@@ -37,10 +31,10 @@ export const notificationChannelSchema = z
   )
   .refine(
     (data) => {
-      if (!data.url || ALLOW_INSECURE_WEBHOOKS) return true;
+      if (!data.url) return true;
       if (data.type === 'slack' || data.type === 'webhook' || data.type === 'teams') {
         try {
-          return new URL(data.url).protocol === 'https:';
+          return isAllowedWebhookProtocol(new URL(data.url).protocol);
         } catch {
           return false;
         }

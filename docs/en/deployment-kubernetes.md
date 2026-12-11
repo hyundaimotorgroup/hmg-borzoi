@@ -89,7 +89,7 @@ Also update the image URLs and host in `deployment.yaml`, `ingress.yaml`, and `p
 
 ### Client IP behind a reverse proxy
 
-To log and rate-limit by client IP, configure the final trusted proxy to overwrite `X-Borzoi-Client-IP` with the verified client address. Restrict application access to that proxy, then set `BORZOI_TRUST_PROXY_CLIENT_IP=true` in the application environment. Leave this unset when the application is directly reachable.
+To log client IPs and throttle failed password sign-ins by IP, configure the final trusted proxy to overwrite `X-Borzoi-Client-IP` with the verified client address. Restrict application access to that proxy, then set `BORZOI_TRUST_PROXY_CLIENT_IP=true` in the application environment. Leave this unset when the application is directly reachable. Without a trusted client IP, failed sign-ins are throttled per account. Correct credentials still work during throttling.
 
 ## 2. Create Secrets
 

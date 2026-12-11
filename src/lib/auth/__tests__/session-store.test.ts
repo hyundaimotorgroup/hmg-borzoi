@@ -126,30 +126,35 @@ describe("createSession", () => {
 });
 
 describe("getSessionUser", () => {
+  const sessionWithRole = (overrides?: Parameters<typeof baseSession>[0]) => {
+    const { user, ...session } = baseSession(overrides);
+    return { ...user, ...session };
+  };
+
   it("returns null without querying the DB for an empty token", async () => {
     expect(await getSessionUser("")).toBeNull();
-    expect(mockPrisma.session.findUnique).not.toHaveBeenCalled();
+    expect(mockPrisma.$queryRaw).not.toHaveBeenCalled();
   });
 
   it("returns null when no session matches", async () => {
-    mockPrisma.session.findUnique.mockResolvedValue(null);
+    mockPrisma.$queryRaw.mockResolvedValue([]);
     expect(await getSessionUser("token")).toBeNull();
   });
 
   it("returns null for a revoked session", async () => {
-    mockPrisma.session.findUnique.mockResolvedValue(baseSession({ revokedAt: new Date() }));
+    mockPrisma.$queryRaw.mockResolvedValue([sessionWithRole({ revokedAt: new Date() })]);
     expect(await getSessionUser("token")).toBeNull();
   });
 
   it("returns null for an absolutely expired session", async () => {
-    mockPrisma.session.findUnique.mockResolvedValue(baseSession({ expiresAt: new Date(Date.now() - 1000) }));
+    mockPrisma.$queryRaw.mockResolvedValue([sessionWithRole({ expiresAt: new Date(Date.now() - 1000) })]);
     expect(await getSessionUser("token")).toBeNull();
   });
 
   it("revokes and returns null once idle time exceeds the configured timeout", async () => {
     vi.mocked(getSessionIdleTimeoutMs).mockReturnValue(IDLE_TIMEOUT_MS);
-    mockPrisma.session.findUnique.mockResolvedValue(
-      baseSession({ lastActivityAt: new Date(Date.now() - IDLE_TIMEOUT_MS - 1000) })
+    mockPrisma.$queryRaw.mockResolvedValue(
+      [sessionWithRole({ lastActivityAt: new Date(Date.now() - IDLE_TIMEOUT_MS - 1000) })]
     );
     mockPrisma.session.updateMany.mockResolvedValue({ count: 1 });
 
@@ -165,8 +170,8 @@ describe("getSessionUser", () => {
 
   it("does not idle-expire when idle timeout is disabled (0), regardless of inactivity", async () => {
     vi.mocked(getSessionIdleTimeoutMs).mockReturnValue(0);
-    mockPrisma.session.findUnique.mockResolvedValue(
-      baseSession({ lastActivityAt: new Date(Date.now() - 60 * 60_000) })
+    mockPrisma.$queryRaw.mockResolvedValue(
+      [sessionWithRole({ lastActivityAt: new Date(Date.now() - 60 * 60_000) })]
     );
 
     const user = await getSessionUser("token");
@@ -182,8 +187,8 @@ describe("getSessionUser", () => {
     // lastActivityAt too, that alone would keep the session "active" forever
     // regardless of whether the user is actually there.
     vi.mocked(getSessionIdleTimeoutMs).mockReturnValue(IDLE_TIMEOUT_MS);
-    mockPrisma.session.findUnique.mockResolvedValue(
-      baseSession({ lastActivityAt: new Date(Date.now() - 1000) })
+    mockPrisma.$queryRaw.mockResolvedValue(
+      [sessionWithRole({ lastActivityAt: new Date(Date.now() - 1000) })]
     );
 
     const user = await getSessionUser("token");

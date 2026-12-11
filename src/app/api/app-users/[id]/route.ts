@@ -6,6 +6,9 @@ import bcrypt from "bcryptjs";
 import { parseRequestJson, updateAppUserSchema } from "@/lib/validation";
 import { credentialCache } from "@/lib/cache/credential-cache";
 import { clickHouseClientPool } from "@/lib/cache/client-pool";
+import {
+  InvalidClusterAccessError, invalidateUserClusterAccess, lockUserForUpdate, replaceUserClusterAccess,
+} from "@/lib/services/user-cluster-access.service";
 
 export const PUT = withRole(
   withAudit(async (request: NextRequest, { params }) => {
@@ -15,7 +18,7 @@ export const PUT = withRole(
       if (!parsed.success) {
         return parsed.response;
       }
-      const { name, email, role, password } = parsed.data;
+      const { name, email, role, password, clusterAccess } = parsed.data;
 
       // Check if user exists
       const existingUser = await prisma.user.findUnique({
@@ -57,10 +60,8 @@ export const PUT = withRole(
         updateData.password = await bcrypt.hash(password, 10);
       }
 
-      const user = await prisma.$transaction(async (tx) => {
-        const [current] = await tx.$queryRaw<Array<{ role: string }>>`
-          SELECT "role" FROM "User" WHERE "id" = ${id} FOR UPDATE
-        `;
+      const result = await prisma.$transaction(async (tx) => {
+        const current = await lockUserForUpdate(tx, id);
         if (!current) return null;
 
         const updated = await tx.user.update({
@@ -76,7 +77,11 @@ export const PUT = withRole(
           },
         });
 
-        if (updateData.password || (role && role !== current.role)) {
+        const affectedClusterIds = clusterAccess === undefined
+          ? null
+          : await replaceUserClusterAccess(tx, id, updated.role, clusterAccess);
+
+        if (updateData.password || updated.role !== current.role) {
           await tx.session.updateMany({
             where: { userId: id, revokedAt: null },
             data: {
@@ -85,12 +90,16 @@ export const PUT = withRole(
             },
           });
         }
-        return updated;
+        return { user: updated, affectedClusterIds };
       });
-      if (!user) return NextResponse.json({ error: "User not found" }, { status: 404 });
+      if (!result) return NextResponse.json({ error: "User not found" }, { status: 404 });
 
-      return NextResponse.json(user);
+      if (result.affectedClusterIds) invalidateUserClusterAccess(id, result.affectedClusterIds);
+      return NextResponse.json(result.user);
     } catch (error) {
+      if (error instanceof InvalidClusterAccessError) {
+        return NextResponse.json({ error: error.message }, { status: 400 });
+      }
       logger.error("Failed to update app user:", error);
       return NextResponse.json(
         { error: "Failed to update app user" },

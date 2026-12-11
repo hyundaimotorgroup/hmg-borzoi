@@ -1,3 +1,4 @@
+import { setTimeout as delay } from 'node:timers/promises';
 import { getTrustedClientIp } from '@/lib/auth/client-ip';
 import { logger } from "@/lib/utils/logger";
 import { NextRequest, NextResponse } from "next/server";
@@ -30,38 +31,19 @@ export async function POST(request: NextRequest) {
     const { email, password } = parsed.data;
     const clientIp = getTrustedClientIp(request.headers);
     const retryAfter = await reservePasswordLogin(email, clientIp);
-    if (retryAfter !== null) {
-      return NextResponse.json(
-        { error: "Too many login attempts. Try again later." },
-        { status: 429, headers: { "Retry-After": String(retryAfter) } }
-      );
-    }
-
- //
-    const user = await prisma.user.findUnique({
-      where: { email },
-    });
-
-    if (!user || !user.password) {
-      // Burn the same bcrypt.compare() cost as the real path below so this
-      // response isn't measurably faster (would leak whether the email exists).
-      // A user with no password (SSO-only account) must also fail here rather
-      // than throw — bcrypt.compare() requires a string hash to compare against.
-      await bcrypt.compare(password, DUMMY_PASSWORD_HASH);
-      return NextResponse.json(
-        { error: "Invalid email or password." },
-        { status: 401 }
-      );
-    }
-
- // bcrypt
-    const isValidPassword = await bcrypt.compare(password, user.password);
-
-    if (!isValidPassword) {
-      return NextResponse.json(
-        { error: "Invalid email or password." },
-        { status: 401 }
-      );
+    const user = await prisma.user.findUnique({ where: { email } });
+    const isValidPassword = await bcrypt.compare(password, user?.password || DUMMY_PASSWORD_HASH);
+    if (!user?.password || !isValidPassword) {
+      // Throttle failed attempts while keeping valid credentials usable, even
+      // when an account or a shared trusted IP has reached its limit.
+      if (retryAfter !== null) {
+        await delay(1000);
+        return NextResponse.json(
+          { error: "Too many login attempts. Try again later." },
+          { status: 429, headers: { "Retry-After": String(retryAfter) } },
+        );
+      }
+      return NextResponse.json({ error: "Invalid email or password." }, { status: 401 });
     }
 
     const ipAddress = clientIp ?? "unknown";

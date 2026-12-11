@@ -45,6 +45,15 @@ describe('serializeQueryResultCsv', () => {
     expect(csv).toBe("\"'=total\",\"amount\"\n\"'  +label\",\"-5\"\n\"'@label,text\",\"0\"");
   });
 
+  it('exports quoted numeric values according to column types without losing integer precision', () => {
+    const csv = serializeQueryResultCsv(
+      ['large', 'decimal', 'text', 'invalid numeric'],
+      [['-9223372036854775808', '-12.75', '-12', '-1+2']],
+      ['Int64', 'LowCardinality(Nullable(Decimal(18, 4)))', 'String', 'Int64'],
+    );
+    expect(csv).toBe(`"large","decimal","text","invalid numeric"\n"-9223372036854775808","-12.75","'-12","'-1+2"`);
+  });
+
   it('exports only the header when the result has no rows', () => {
     expect(serializeQueryResultCsv(['customer,name', 'amount'], []))
       .toBe('"customer,name","amount"');

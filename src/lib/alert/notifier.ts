@@ -1,5 +1,6 @@
 import type { AlertRule } from '@prisma/client';
 import { NOTIFICATION_TEMPLATES } from './templates';
+import { isAllowedWebhookProtocol } from './webhook-protocol';
 import { logger } from '@/lib/utils/logger';
 import { prisma } from '@/lib/prisma';
 import https from 'node:https';
@@ -21,17 +22,11 @@ const WEBHOOK_TIMEOUT_MS = 10_000;
 // regardless of activity.
 const WEBHOOK_MAX_DURATION_MS = 30_000;
 const WEBHOOK_MAX_RESPONSE_BYTES = 1024 * 1024; // 1MB
-// Alert bodies can embed query results, so plaintext HTTP would expose that
-// data on the wire. Only opt in for a known internal/dev endpoint via env var —
-// and never in production, where a misconfigured env var must not silently
-// downgrade every webhook to plaintext.
-const ALLOW_INSECURE_WEBHOOKS =
-  process.env.NODE_ENV !== 'production' && process.env.ALERT_ALLOW_INSECURE_WEBHOOKS === 'true';
 
 async function fetchWebhook(url: string, body: string, contentType = 'application/json'): Promise<{ ok: boolean; status: number; statusText: string; text: () => Promise<string> }> {
   const parsedUrl = new URL(url);
 
-  if (parsedUrl.protocol !== 'https:' && !(parsedUrl.protocol === 'http:' && ALLOW_INSECURE_WEBHOOKS)) {
+  if (!isAllowedWebhookProtocol(parsedUrl.protocol)) {
     throw new Error('Webhook URL must use https:// (set ALERT_ALLOW_INSECURE_WEBHOOKS=true to allow plaintext HTTP for internal/dev use).');
   }
 

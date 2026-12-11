@@ -8,7 +8,9 @@ import type { SessionUser } from '@/types/auth';
 const mocks = vi.hoisted(() => ({
   actor: { id: 'admin1', name: 'Admin', email: 'admin@example.com', role: 'admin' as SessionUser['role'] },
   prisma: {
-    user: { findUnique: vi.fn(), delete: vi.fn() },
+    user: { findUnique: vi.fn(), update: vi.fn(), delete: vi.fn() },
+    session: { updateMany: vi.fn() },
+    $queryRaw: vi.fn(),
     cluster: { findMany: vi.fn() },
     userClusterAccess: { findMany: vi.fn(), findUnique: vi.fn(), deleteMany: vi.fn(), createMany: vi.fn() },
     alertRule: { updateMany: vi.fn(), findFirst: vi.fn(), update: vi.fn() },
@@ -29,7 +31,7 @@ vi.mock('@/lib/auth/middleware', () => {
 });
 
 import { PUT as replaceAccess } from '@/app/api/users/[id]/cluster-access/route';
-import { DELETE as deleteUser } from '@/app/api/app-users/[id]/route';
+import { DELETE as deleteUser, PUT as updateUser } from '@/app/api/app-users/[id]/route';
 import { PATCH as patchAlert } from '@/app/api/alerts/[id]/route';
 import { credentialCache } from '@/lib/cache/credential-cache';
 import { clickHouseClientPool } from '@/lib/cache/client-pool';
@@ -59,6 +61,7 @@ beforeEach(() => {
   vi.resetAllMocks();
   mocks.actor.role = 'admin';
   mocks.prisma.user.findUnique.mockResolvedValue({ id: 'u1', role: 'developer' });
+  mocks.prisma.$queryRaw.mockResolvedValue([{ role: 'developer' }]);
   mocks.prisma.userClusterAccess.findMany.mockResolvedValue([
     { clusterId: 'c1', chPassword: 'old-secret' }, { clusterId: 'c2', chPassword: 'old-secret' },
   ]);
@@ -113,9 +116,9 @@ describe('cluster grant replacement', () => {
     expect(credentialCache.get('u1', 'c2')).toBeNull();
   });
 
-  it('prepares encrypted credentials before starting the replacement transaction', async () => {
+  it('prepares encrypted credentials before replacing any grants', async () => {
     mocks.encrypt.mockImplementation(async () => {
-      expect(mocks.prisma.$transaction).not.toHaveBeenCalled();
+      expect(mocks.prisma.userClusterAccess.deleteMany).not.toHaveBeenCalled();
       return 'encrypted';
     });
     await replaceAccess(accessRequest(['c2']), userContext);
@@ -129,7 +132,6 @@ describe('cluster grant replacement', () => {
     mocks.encrypt.mockRejectedValue(new Error('Encryption failed'));
     const response = await replaceAccess(accessRequest(['c2']), userContext);
     expect(response.status).toBe(500);
-    expect(mocks.prisma.$transaction).not.toHaveBeenCalled();
     expect(mocks.prisma.userClusterAccess.deleteMany).not.toHaveBeenCalled();
     expect(existing.close).not.toHaveBeenCalled();
     expect(credentialCache.get('u1', 'c1')).not.toBeNull();
@@ -146,6 +148,44 @@ describe('cluster grant replacement', () => {
     expect(response.status).toBe(500);
     expect(existing.close).not.toHaveBeenCalled();
     expect(credentialCache.get('u1', 'c1')).not.toBeNull();
+  });
+});
+
+describe('account and cluster grant edits', () => {
+  function editOwnAccount(clusterId: string) {
+    const id = mocks.actor.id;
+    return updateUser(new NextRequest(`http://localhost/api/app-users/${id}`, {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ password: 'newPassword123', clusterAccess: [{ clusterId }] }),
+    }), { params: Promise.resolve({ id }) });
+  }
+
+  beforeEach(() => {
+    mocks.prisma.$queryRaw.mockResolvedValue([{ role: 'admin' }]);
+    mocks.prisma.user.update.mockResolvedValue({ id: mocks.actor.id, role: 'admin' });
+  });
+
+  it('saves an admin’s own password and grants before revoking their session in the same transaction', async () => {
+    mocks.prisma.cluster.findMany.mockResolvedValue([{ id: 'c1', username: 'shared', password: 'encrypted' }]);
+
+    expect((await editOwnAccount('c1')).status).toBe(200);
+
+    expect(mocks.prisma.$transaction).toHaveBeenCalledOnce();
+    expect(mocks.prisma.user.update).toHaveBeenCalledBefore(mocks.prisma.userClusterAccess.createMany);
+    expect(mocks.prisma.userClusterAccess.createMany).toHaveBeenCalledWith({
+      data: [{ userId: mocks.actor.id, clusterId: 'c1', chUsername: 'shared', chPassword: 'encrypted' }],
+    });
+    expect(mocks.prisma.userClusterAccess.createMany).toHaveBeenCalledBefore(mocks.prisma.session.updateMany);
+    expect(mocks.prisma.session.updateMany).toHaveBeenCalledWith({
+      where: { userId: mocks.actor.id, revokedAt: null },
+      data: { revokedAt: expect.any(Date), revokedReason: 'password_changed' },
+    });
+  });
+
+  it('returns the grant validation error and leaves the session active', async () => {
+    expect((await editOwnAccount('missing')).status).toBe(400);
+    expect(mocks.prisma.session.updateMany).not.toHaveBeenCalled();
+    expect(mocks.prisma.userClusterAccess.deleteMany).not.toHaveBeenCalled();
   });
 });
 

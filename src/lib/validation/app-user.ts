@@ -43,6 +43,7 @@ export const updateAppUserSchema = z.object({
   email: emailSchema.optional(),
   password: passwordSchema.optional(),
   role: appUserRoleSchema.optional(),
+  clusterAccess: z.array(clusterAccessItemSchema).optional(),
 });
 
 const appUserFormBaseSchema = z.object({

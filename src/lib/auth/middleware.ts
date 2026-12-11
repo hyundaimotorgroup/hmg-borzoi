@@ -37,7 +37,7 @@ export function withAuth(handler: AuthedHandler): RouteHandler {
 
 export function withRole(handler: AuthedHandler, allowedRoles: AppRole[]): RouteHandler {
   return withAuth(async (request, context, user) => {
-    const allowed = await hasRole(user.id, allowedRoles);
+    const allowed = await hasRole(user, allowedRoles);
     if (!allowed) {
       return NextResponse.json(
         { error: 'Forbidden: Insufficient permissions' },
@@ -72,7 +72,7 @@ export function withClusterAccess(handler: AuthedHandler): RouteHandler {
 
 export function withClusterAdmin(handler: AuthedHandler): RouteHandler {
   return withClusterAccess(async (request, context, user) => {
-    if (!(await hasRole(user.id, ['admin']))) {
+    if (!(await hasRole(user, ['admin']))) {
       return NextResponse.json({ error: 'Forbidden: Insufficient permissions' }, { status: 403 });
     }
     return handler(request, context, user);

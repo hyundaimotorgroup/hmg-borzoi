@@ -132,6 +132,7 @@ interface QueryEditorProps {
 
 interface QueryResult {
   columns: string[];
+  columnTypes?: string[];
   rows: unknown[][];
   rowCount: number;
   executionTime: number;
@@ -384,6 +385,7 @@ export function QueryEditor({ currentUser: _currentUser, clusterId, clusterName,
     const rows = streamRows;
     const result: QueryResult = {
       columns,
+      columnTypes: streamMeta.map((column) => column.type),
       rows,
       rowCount: rows.length,
       executionTime: streamStats?.elapsed ?? 0,
@@ -618,7 +620,7 @@ export function QueryEditor({ currentUser: _currentUser, clusterId, clusterName,
 
   const exportResults = () => {
     if (!queryResult) return;
-    const csv = serializeQueryResultCsv(queryResult.columns, queryResult.rows);
+    const csv = serializeQueryResultCsv(queryResult.columns, queryResult.rows, queryResult.columnTypes);
     const blob = new Blob([csv], { type: "text/csv" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");

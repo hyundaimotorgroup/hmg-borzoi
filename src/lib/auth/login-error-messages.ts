@@ -26,6 +26,10 @@ export function loginErrorMessage(code: string): string {
       return "일정 시간 활동이 없어 자동으로 로그아웃되었습니다. 다시 로그인해 주세요.";
     case "session_revoked":
       return "다른 기기 또는 브라우저에서 로그인되어 현재 세션이 종료되었습니다. 다시 로그인해 주세요.";
+    case "password_changed":
+      return "비밀번호가 변경되어 현재 세션이 종료되었습니다. 다시 로그인해 주세요.";
+    case "role_changed":
+      return "계정 권한이 변경되어 현재 세션이 종료되었습니다. 다시 로그인해 주세요.";
     case "oidc_config_error":
     case "oidc_exchange_failed":
     case "oidc_internal_error":

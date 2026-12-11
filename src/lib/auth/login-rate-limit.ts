@@ -5,7 +5,6 @@ import { logger } from '@/lib/utils/logger';
 const WINDOW_SECONDS = 5 * 60;
 const ACCOUNT_LIMIT = 10;
 const IP_LIMIT = 120;
-const UNATTRIBUTED_LIMIT = 600;
 const CLEANUP_INTERVAL_MS = 60_000;
 let nextCleanup = 0;
 
@@ -52,8 +51,9 @@ async function reserveAttempt(bucket: string, limit: number): Promise<number | n
 
 export async function reservePasswordLogin(email: string, ip: string | null): Promise<number | null> {
   await removeExpiredBuckets();
-  const source = ip ? await reserveAttempt('ip:' + ip, IP_LIMIT) : await reserveAttempt('unattributed', UNATTRIBUTED_LIMIT);
-  if (source !== null) return source;
-
-  return reserveAttempt('account:' + email.trim().toLowerCase(), ACCOUNT_LIMIT);
+  const [account, source] = await Promise.all([
+    reserveAttempt('account:' + email.trim().toLowerCase(), ACCOUNT_LIMIT),
+    ip ? reserveAttempt('ip:' + ip, IP_LIMIT) : null,
+  ]);
+  return Math.max(account ?? 0, source ?? 0) || null;
 }

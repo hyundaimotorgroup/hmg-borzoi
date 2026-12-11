@@ -49,6 +49,7 @@ export const POST = withFeatureFlag(isQueryEditorEnabled, withClusterAccess(asyn
 
     return NextResponse.json({
       columns,
+      columnTypes: result.meta.map((column) => column.type),
       rows,
       rowCount: result.rows,
       executionTime: result.statistics.elapsed,

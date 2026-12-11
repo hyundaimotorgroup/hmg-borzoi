@@ -4,16 +4,12 @@ vi.mock("@/lib/prisma", () => {
   const prismaMock: Record<string, unknown> = {
     user: { upsert: vi.fn(), update: vi.fn() },
     cluster: { findMany: vi.fn() },
+    session: { updateMany: vi.fn() },
+    $queryRaw: vi.fn(),
     userClusterAccess: { findMany: vi.fn(), createMany: vi.fn() },
     externalIdentity: { findUnique: vi.fn(), findFirst: vi.fn(), create: vi.fn() },
   };
-  // Mirrors both $transaction call shapes used in oidc-provision.ts: an
-  // interactive callback (invoked with this same mock as `tx`, since none of
-  // the tests need a distinct transactional client) and a batch array of
-  // already-invoked mock-call promises.
-  prismaMock.$transaction = vi.fn((arg: unknown) =>
-    typeof arg === "function" ? arg(prismaMock) : Promise.all(arg as Promise<unknown>[])
-  );
+  prismaMock.$transaction = vi.fn((run: (tx: typeof prismaMock) => Promise<unknown>) => run(prismaMock));
   return { prisma: prismaMock };
 });
 
@@ -35,6 +31,9 @@ import { ensureAdminPrivileges, hasExternalIdentity, resolveSsoUser } from "../o
 const prisma = realPrisma as unknown as {
   user: { upsert: ReturnType<typeof vi.fn>; update: ReturnType<typeof vi.fn> };
   cluster: { findMany: ReturnType<typeof vi.fn> };
+  session: { updateMany: ReturnType<typeof vi.fn> };
+  $queryRaw: ReturnType<typeof vi.fn>;
+  $transaction: ReturnType<typeof vi.fn>;
   userClusterAccess: { findMany: ReturnType<typeof vi.fn>; createMany: ReturnType<typeof vi.fn> };
   externalIdentity: { findUnique: ReturnType<typeof vi.fn>; findFirst: ReturnType<typeof vi.fn>; create: ReturnType<typeof vi.fn> };
 };
@@ -158,6 +157,10 @@ describe("ensureAdminPrivileges", () => {
     role: "viewer",
     ssoAdminGrantedAt: new Date("2026-01-01T00:00:00Z"),
   };
+  beforeEach(() => {
+    prisma.$queryRaw.mockResolvedValue([ungrantedListedUser]);
+  });
+
   const nonListedUser = {
     id: "u3",
     email: "someone@example.com",
@@ -190,6 +193,12 @@ describe("ensureAdminPrivileges", () => {
       data: [{ userId: "u1", clusterId: "c2", chUsername: "u", chPassword: "enc2" }],
       skipDuplicates: true,
     });
+    expect(prisma.$transaction).toHaveBeenCalledOnce();
+    expect(prisma.session.updateMany).toHaveBeenCalledWith({
+      where: { userId: "u1", revokedAt: null },
+      data: { revokedAt: expect.any(Date), revokedReason: "role_changed" },
+    });
+    expect(prisma.session.updateMany).toHaveBeenCalledBefore(vi.mocked(credentialCache.invalidate));
     expect(credentialCache.invalidate).toHaveBeenCalledWith("u1", "c2");
     expect(credentialCache.invalidate).not.toHaveBeenCalledWith("u1", "c1");
     expect(clickHouseClientPool.invalidateCluster).toHaveBeenCalledWith("c2");
@@ -201,6 +210,14 @@ describe("ensureAdminPrivileges", () => {
     expect(prisma.user.update).not.toHaveBeenCalled();
     expect(prisma.cluster.findMany).not.toHaveBeenCalled();
     expect(prisma.userClusterAccess.createMany).not.toHaveBeenCalled();
+  });
+
+  it("rechecks the grant marker after locking the user", async () => {
+    prisma.$queryRaw.mockResolvedValue([demotedAfterGrant]);
+    await ensureAdminPrivileges(ungrantedListedUser, new Set(["admin@example.com"]));
+
+    expect(prisma.user.update).not.toHaveBeenCalled();
+    expect(prisma.session.updateMany).not.toHaveBeenCalled();
   });
 
   it("still stamps the grant even when there are no clusters to back-fill", async () => {

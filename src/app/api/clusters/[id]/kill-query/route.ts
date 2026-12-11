@@ -7,7 +7,7 @@ import { logger } from '@/lib/utils/logger';
 
 export const POST = withClusterAccess(async (request: NextRequest, { params }, user) => {
   try {
-    if (!(await hasRole(user.id, ["admin", "developer"]))) {
+    if (!(await hasRole(user, ["admin", "developer"]))) {
       return NextResponse.json({ error: 'Forbidden: Only admins and developers may kill queries' }, { status: 403 });
     }
 

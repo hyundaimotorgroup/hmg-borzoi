@@ -77,17 +77,17 @@ export async function getSessionUser(token: string): Promise<SessionUser | null>
     return null;
   }
 
-  const session = await prisma.session.findUnique({
-    where: { tokenHash: hashToken(token) },
-    select: {
-      expiresAt: true,
-      revokedAt: true,
-      lastActivityAt: true,
-      user: {
-        select: { id: true, email: true, name: true, role: true },
-      },
-    },
-  });
+  // Read the revocation and role in one database snapshot.
+  const [session] = await prisma.$queryRaw<Array<SessionUser & {
+    expiresAt: Date;
+    revokedAt: Date | null;
+    lastActivityAt: Date;
+  }>>`
+    SELECT u."id", u."email", u."name", u."role", s."expiresAt", s."revokedAt", s."lastActivityAt"
+    FROM "Session" s
+    JOIN "User" u ON u."id" = s."userId"
+    WHERE s."tokenHash" = ${hashToken(token)}
+  `;
 
   if (!session || session.revokedAt || session.expiresAt < new Date()) {
     return null;
@@ -104,7 +104,8 @@ export async function getSessionUser(token: string): Promise<SessionUser | null>
     return null;
   }
 
-  return session.user;
+  const { id, email, name, role } = session;
+  return { id, email, name, role };
 }
 
 export interface SessionOwner {

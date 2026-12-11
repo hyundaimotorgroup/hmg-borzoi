@@ -180,7 +180,7 @@ export const POST = withClusterAccess(
  // If raw SQL is provided, execute it directly
 
         if (typeof sqlQuery === "string" && sqlQuery.trim()) {
-          if (!(await hasRole(user.id, ["admin"]))) {
+          if (!(await hasRole(user, ["admin"]))) {
             return NextResponse.json(
               { error: "Forbidden: Only admins may execute raw role SQL" },
               { status: 403 }
@@ -240,7 +240,7 @@ export const POST = withClusterAccess(
           );
         }
 
-        if (!(await hasRole(user.id, ["admin"]))) {
+        if (!(await hasRole(user, ["admin"]))) {
           return NextResponse.json(
             { error: "Forbidden: Only admins may create roles" },
             { status: 403 }
@@ -310,7 +310,7 @@ export const PUT = withClusterAccess(
  // If raw SQL is provided, execute it directly
 
         if (typeof sqlQuery === "string" && sqlQuery.trim()) {
-          if (!(await hasRole(user.id, ["admin"]))) {
+          if (!(await hasRole(user, ["admin"]))) {
             return NextResponse.json(
               { error: "Forbidden: Only admins may execute raw role SQL" },
               { status: 403 }
@@ -370,7 +370,7 @@ export const PUT = withClusterAccess(
           );
         }
 
-        if (!(await hasRole(user.id, ["admin"]))) {
+        if (!(await hasRole(user, ["admin"]))) {
           return NextResponse.json(
             { error: "Forbidden: Only admins may update roles" },
             { status: 403 }
@@ -415,7 +415,7 @@ export const DELETE = withClusterAccess(
       user
     ) => {
       try {
-        if (!(await hasRole(user.id, ["admin"]))) {
+        if (!(await hasRole(user, ["admin"]))) {
           return NextResponse.json(
             { error: "Forbidden: Only admins may delete roles" },
             { status: 403 }
