@@ -1,3 +1,9 @@
+import {
+  CPU_IDLE_METRIC_FILTER,
+  CPU_IDLE_RATIO_SQL,
+  LIVE_ASYNC_METRICS_SQL,
+  SNAPSHOT_CPU_USAGE_PERCENT_SQL,
+} from "@/lib/clickhouse/queries/helpers";
 import { GitMerge, Zap, Clock, Share2, RefreshCw } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 import { ChartInfo } from "@/components/ChartInfo";
@@ -128,10 +134,10 @@ SETTINGS skip_unavailable_shards = 1`}
   COALESCE(round(avg(free_disk_space_percent), 2), 0) AS free_disk_space_percent,
   toFloat64(COALESCE(max(replication_lag_value), 0)) AS max_lag_seconds,
   toUInt64(COALESCE(sum(replication_queue_value), 0)) AS replication_queue_count,
-  COALESCE(round(100 - (avg(cpu_idle_ratio) * 100), 2), 0) AS cpu_usage_percent
+  ${SNAPSHOT_CPU_USAGE_PERCENT_SQL} AS cpu_usage_percent
 FROM (
   SELECT
-    hostname() as node,
+    node,
     maxIf(value, metric = 'MemoryResident') as memory_used,
     maxIf(value, metric = 'OSMemoryTotal') as memory_total,
     round(
@@ -143,17 +149,17 @@ FROM (
     ) as free_disk_space_percent,
     maxIf(value, metric = 'ReplicasMaxAbsoluteDelay') as replication_lag_value,
     maxIf(value, metric = 'ReplicasSumQueueSize') as replication_queue_value,
-    avgIf(value, metric LIKE 'OSIdleTimeCPU%') as cpu_idle_ratio
+    ${CPU_IDLE_RATIO_SQL} as cpu_idle_ratio
   FROM clusterAllReplicas(
     (SELECT cluster FROM system.clusters WHERE is_local = 1 LIMIT 1),
-    system.asynchronous_metrics
+    view(${LIVE_ASYNC_METRICS_SQL})
   )
   WHERE metric IN (
     'MemoryResident', 'OSMemoryTotal',
     'FilesystemMainPathUsedBytes', 'FilesystemMainPathTotalBytes',
     'ReplicasMaxAbsoluteDelay', 'ReplicasSumQueueSize'
   )
-  OR metric LIKE 'OSIdleTimeCPU%'
+  OR ${CPU_IDLE_METRIC_FILTER}
   GROUP BY node
 )
 SETTINGS skip_unavailable_shards = 1`}
@@ -186,10 +192,10 @@ SETTINGS skip_unavailable_shards = 1`}
   COALESCE(round(avg(free_disk_space_percent), 2), 0) AS free_disk_space_percent,
   toFloat64(COALESCE(max(replication_lag_value), 0)) AS max_lag_seconds,
   toUInt64(COALESCE(sum(replication_queue_value), 0)) AS replication_queue_count,
-  COALESCE(round(100 - (avg(cpu_idle_ratio) * 100), 2), 0) AS cpu_usage_percent
+  ${SNAPSHOT_CPU_USAGE_PERCENT_SQL} AS cpu_usage_percent
 FROM (
   SELECT
-    hostname() as node,
+    node,
     maxIf(value, metric = 'MemoryResident') as memory_used,
     maxIf(value, metric = 'OSMemoryTotal') as memory_total,
     round(
@@ -201,17 +207,17 @@ FROM (
     ) as free_disk_space_percent,
     maxIf(value, metric = 'ReplicasMaxAbsoluteDelay') as replication_lag_value,
     maxIf(value, metric = 'ReplicasSumQueueSize') as replication_queue_value,
-    avgIf(value, metric LIKE 'OSIdleTimeCPU%') as cpu_idle_ratio
+    ${CPU_IDLE_RATIO_SQL} as cpu_idle_ratio
   FROM clusterAllReplicas(
     (SELECT cluster FROM system.clusters WHERE is_local = 1 LIMIT 1),
-    system.asynchronous_metrics
+    view(${LIVE_ASYNC_METRICS_SQL})
   )
   WHERE metric IN (
     'MemoryResident', 'OSMemoryTotal',
     'FilesystemMainPathUsedBytes', 'FilesystemMainPathTotalBytes',
     'ReplicasMaxAbsoluteDelay', 'ReplicasSumQueueSize'
   )
-  OR metric LIKE 'OSIdleTimeCPU%'
+  OR ${CPU_IDLE_METRIC_FILTER}
   GROUP BY node
 )
 SETTINGS skip_unavailable_shards = 1`}

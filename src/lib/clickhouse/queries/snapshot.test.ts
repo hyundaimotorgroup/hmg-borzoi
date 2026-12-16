@@ -1,5 +1,25 @@
 import { describe, expect, it } from 'vitest';
+import {
+  CPU_IDLE_METRIC_FILTER,
+  CPU_IDLE_RATIO_SQL,
+  LIVE_ASYNC_METRICS_SQL,
+  SNAPSHOT_CPU_USAGE_PERCENT_SQL,
+} from './helpers';
 import { SnapshotQueries } from './snapshot';
+
+describe('SnapshotQueries CPU usage', () => {
+  it.each(Object.entries({
+    summary: SnapshotQueries.getAsyncMetricsOverviewSummary,
+    minimal: SnapshotQueries.getAsyncMetricsOverviewMinimal,
+  }))('preserves the nullable host CPU calculation in the %s snapshot', (_name, buildQuery) => {
+    const query = buildQuery();
+
+    expect(query).toContain(`${SNAPSHOT_CPU_USAGE_PERCENT_SQL} AS cpu_usage_percent`);
+    expect(query).toContain(`${CPU_IDLE_RATIO_SQL} AS cpu_idle_ratio`);
+    expect(query).toContain(`OR ${CPU_IDLE_METRIC_FILTER}`);
+    expect(query).toContain(`view(${LIVE_ASYNC_METRICS_SQL})`);
+  });
+});
 
 describe('SnapshotQueries system log filters', () => {
   it('uses PREWHERE for recent query snapshots', () => {
