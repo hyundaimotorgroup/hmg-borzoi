@@ -5,6 +5,8 @@ import {
   buildMonitoringQueryExclusion,
   buildSystemLogPrewhere,
   clusterSystemLogTableExpr,
+  CPU_IDLE_METRIC_FILTER,
+  CPU_IDLE_RATIO_SQL,
   escapeSqlString,
 } from './helpers';
 
@@ -97,38 +99,6 @@ const METRIC_LOG_SELECT_BUILDERS: Record<string, MetricLogSelectBuilder> = {
 };
 
 function buildMetricLogTimeseriesQuery(metric: string, window: TimeseriesWindow): string {
-  if (metric === 'cpu') {
-    return `
-      WITH
-        (SELECT cluster FROM system.clusters WHERE is_local = 1 LIMIT 1) AS cluster_name,
-        host_cpu AS (
-          SELECT
-            hostname() AS hostname,
-            countIf(metric LIKE 'CPUFrequencyMHz_%') AS logical_cpu_cores_est
-          FROM clusterAllReplicas(cluster_name, system.asynchronous_metrics)
-          GROUP BY hostname
-        ),
-        host_ch_cpu AS (
-          SELECT
-            toStartOfInterval(event_time, INTERVAL ${window.intervalSeconds} SECOND) as time,
-            hostname,
-            sum(ProfileEvent_OSCPUVirtualTimeMicroseconds) / 1000000 / ${window.intervalSeconds} as cpu_cores_used
-          FROM ${clusterSystemLogTableExpr('metric_log', 'cluster_name')}
-          ${buildWindowPrewhere(window)}
-          GROUP BY time, hostname
-        )
-      SELECT
-        c.time as time,
-        c.hostname as hostname,
-        round(ifNull(c.cpu_cores_used / nullIf(h.logical_cpu_cores_est, 0) * 100, 0), 2) as cpu_usage_percent
-      FROM host_ch_cpu c
-      LEFT JOIN host_cpu h
-        ON c.hostname = h.hostname
-      ORDER BY time, hostname
-      SETTINGS skip_unavailable_shards = 1
-    `;
-  }
-
   const selectColumn = METRIC_LOG_SELECT_BUILDERS[metric]?.(window);
 
   if (!selectColumn) {
@@ -149,6 +119,27 @@ function buildMetricLogTimeseriesQuery(metric: string, window: TimeseriesWindow)
 }
 
 function buildAsyncMetricLogTimeseriesQuery(metric: string, window: TimeseriesWindow): string {
+  if (metric === 'cpu') {
+    // Apply the same idle cap as Cluster Health to each sample before averaging over time.
+    return `
+      SELECT
+        toStartOfInterval(event_time, INTERVAL ${window.intervalSeconds} SECOND) as time,
+        hostname,
+        round(100 * (1 - avg(least(idle_ratio, 1))), 2) as cpu_usage_percent
+      FROM (
+        SELECT event_time, hostname, ${CPU_IDLE_RATIO_SQL} AS idle_ratio
+        FROM ${clusterSystemLogTableExpr('asynchronous_metric_log')}
+        ${buildWindowPrewhere(window)}
+        WHERE ${CPU_IDLE_METRIC_FILTER}
+        GROUP BY event_time, hostname
+        HAVING idle_ratio IS NOT NULL
+      )
+      GROUP BY time, hostname
+      ORDER BY time, hostname
+      SETTINGS skip_unavailable_shards = 1
+    `;
+  }
+
   if (metric === 'memory') {
     return `
       SELECT
