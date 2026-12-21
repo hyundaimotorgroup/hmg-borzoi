@@ -1,9 +1,4 @@
-import {
-  CPU_IDLE_METRIC_FILTER,
-  CPU_IDLE_RATIO_SQL,
-  LIVE_ASYNC_METRICS_SQL,
-  SNAPSHOT_CPU_USAGE_PERCENT_SQL,
-} from "@/lib/clickhouse/queries/helpers";
+import { getAsyncMetricsOverviewSummary } from "@/lib/clickhouse/queries/snapshot";
 import { Card, CardContent } from "@/components/ui/card";
 import { Database, TrendingUp, Layers, FileX } from "lucide-react";
 import { ChartInfo } from "@/components/ChartInfo";
@@ -43,40 +38,7 @@ export function StorageSummaryCards({ metrics, loading = false }: StorageSummary
             <ChartInfo
               title="Free Disk Space"
               description=""
-              query={`SELECT
-  round(sum(memory_used) / nullIf(sum(memory_total), 0) * 100, 2) AS usage_percent,
-  COALESCE(round(avg(free_disk_space_percent), 2), 0) AS free_disk_space_percent,
-  toFloat64(COALESCE(max(replication_lag_value), 0)) AS max_lag_seconds,
-  toUInt64(COALESCE(sum(replication_queue_value), 0)) AS replication_queue_count,
-  ${SNAPSHOT_CPU_USAGE_PERCENT_SQL} AS cpu_usage_percent
-FROM (
-  SELECT
-    node,
-    maxIf(value, metric = 'MemoryResident') as memory_used,
-    maxIf(value, metric = 'OSMemoryTotal') as memory_total,
-    round(
-      100 - (
-        maxIf(value, metric = 'FilesystemMainPathUsedBytes') /
-        nullIf(maxIf(value, metric = 'FilesystemMainPathTotalBytes'), 0) * 100
-      ),
-      2
-    ) as free_disk_space_percent,
-    maxIf(value, metric = 'ReplicasMaxAbsoluteDelay') as replication_lag_value,
-    maxIf(value, metric = 'ReplicasSumQueueSize') as replication_queue_value,
-    ${CPU_IDLE_RATIO_SQL} as cpu_idle_ratio
-  FROM clusterAllReplicas(
-    (SELECT cluster FROM system.clusters WHERE is_local = 1 LIMIT 1),
-    view(${LIVE_ASYNC_METRICS_SQL})
-  )
-  WHERE metric IN (
-    'MemoryResident', 'OSMemoryTotal',
-    'FilesystemMainPathUsedBytes', 'FilesystemMainPathTotalBytes',
-    'ReplicasMaxAbsoluteDelay', 'ReplicasSumQueueSize'
-  )
-  OR ${CPU_IDLE_METRIC_FILTER}
-  GROUP BY node
-)
-SETTINGS skip_unavailable_shards = 1`}
+              query={getAsyncMetricsOverviewSummary()}
               yAxisLabel="%"
               yAxisDescription="Free disk space ratio (average across nodes)"
               aggregation="avg"

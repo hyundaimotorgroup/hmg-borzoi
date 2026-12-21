@@ -3,7 +3,6 @@ import {
   CPU_IDLE_METRIC_FILTER,
   CPU_IDLE_RATIO_SQL,
   LIVE_ASYNC_METRICS_SQL,
-  SNAPSHOT_CPU_USAGE_PERCENT_SQL,
 } from './helpers';
 import { SnapshotQueries } from './snapshot';
 
@@ -11,13 +10,17 @@ describe('SnapshotQueries CPU usage', () => {
   it.each(Object.entries({
     summary: SnapshotQueries.getAsyncMetricsOverviewSummary,
     minimal: SnapshotQueries.getAsyncMetricsOverviewMinimal,
-  }))('preserves the nullable host CPU calculation in the %s snapshot', (_name, buildQuery) => {
+  }))('requires a valid CPU reading from every configured endpoint in the %s snapshot', (_name, buildQuery) => {
     const query = buildQuery();
 
-    expect(query).toContain(`${SNAPSHOT_CPU_USAGE_PERCENT_SQL} AS cpu_usage_percent`);
+    expect(query).toMatch(/SELECT uniqExact\(host_name, port\)\s+FROM system\.clusters\s+WHERE cluster = selected_cluster\s+\) AS expected_endpoints/);
+    expect(query).toMatch(/FROM clusterAllReplicas\(\s+selected_cluster,/);
+    expect(query).toContain('_shard_num AS endpoint');
+    expect(query).toContain('GROUP BY endpoint');
     expect(query).toContain(`${CPU_IDLE_RATIO_SQL} AS cpu_idle_ratio`);
     expect(query).toContain(`OR ${CPU_IDLE_METRIC_FILTER}`);
     expect(query).toContain(`view(${LIVE_ASYNC_METRICS_SQL})`);
+    expect(query).toMatch(/if\(\s+expected_endpoints > 0 AND count\(cpu_idle_ratio\) = expected_endpoints,\s+round\(100 \* \(1 - avgOrNull\(least\(cpu_idle_ratio, 1\)\)\), 2\),\s+NULL\s+\) AS cpu_usage_percent/);
   });
 });
 

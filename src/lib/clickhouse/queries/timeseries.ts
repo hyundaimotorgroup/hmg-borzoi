@@ -20,18 +20,22 @@ export type TimeseriesQueryDefinition = {
 
 type MetricLogSelectBuilder = (window: TimeseriesWindow) => string;
 
-function buildWindowPrewhere(window: TimeseriesWindow): string {
+function buildWindowBounds(window: TimeseriesWindow) {
   const startUtc = escapeSqlString(window.startUtc);
   const endUtc = escapeSqlString(window.endUtc);
   const startDate = startUtc.slice(0, 10);
   const endDate = endUtc.slice(0, 10);
 
-  return buildSystemLogPrewhere({
+  return {
     startDateExpr: `toDate('${startDate}')`,
     endDateExpr: `toDate('${endDate}')`,
     startTimeExpr: `toDateTime('${startUtc}', 'UTC')`,
     endTimeExpr: `toDateTime('${endUtc}', 'UTC')`,
-  });
+  };
+}
+
+function buildWindowPrewhere(window: TimeseriesWindow): string {
+  return buildSystemLogPrewhere(buildWindowBounds(window));
 }
 
 const METRIC_LOG_SELECT_BUILDERS: Record<string, MetricLogSelectBuilder> = {
@@ -118,6 +122,32 @@ function buildMetricLogTimeseriesQuery(metric: string, window: TimeseriesWindow)
   `;
 }
 
+function buildCpuHistorySource(window: TimeseriesWindow): string {
+  const { startDateExpr, endDateExpr, startTimeExpr, endTimeExpr } = buildWindowBounds(window);
+
+  // system.one lets merge infer a schema even when a replica has no log tables.
+  // Each replica filters out its row and returns the same column types.
+  // APPLY omits predicates for missing columns and preserves log index pruning.
+  return `clusterAllReplicas(
+    (SELECT cluster FROM system.clusters WHERE is_local = 1 LIMIT 1),
+    view(
+      SELECT
+        CAST(tupleElement(tuple(COLUMNS('^event_time$'), toDateTime(0)), 1) AS DateTime) AS event_time,
+        CAST(tupleElement(tuple(COLUMNS('^hostname$'), ''), 1) AS String) AS hostname,
+        CAST(tupleElement(tuple(COLUMNS('^metric$'), ''), 1) AS String) AS metric,
+        CAST(tupleElement(tuple(COLUMNS('^value$'), 0.0), 1) AS Float64) AS value
+      FROM merge('system', '^(asynchronous_metric_log(_[0-9]+)?|one)$')
+      WHERE and(
+        _table != 'one',
+        COLUMNS('^event_date$') APPLY (day -> day >= ${startDateExpr} AND day <= ${endDateExpr}),
+        COLUMNS('^event_time$') APPLY (sample_time -> sample_time >= ${startTimeExpr} AND sample_time < ${endTimeExpr}),
+        COLUMNS('^metric$') APPLY (metric -> ${CPU_IDLE_METRIC_FILTER}),
+        1
+      )
+    )
+  )`;
+}
+
 function buildAsyncMetricLogTimeseriesQuery(metric: string, window: TimeseriesWindow): string {
   if (metric === 'cpu') {
     // Apply the same idle cap as Cluster Health to each sample before averaging over time.
@@ -128,9 +158,7 @@ function buildAsyncMetricLogTimeseriesQuery(metric: string, window: TimeseriesWi
         round(100 * (1 - avg(least(idle_ratio, 1))), 2) as cpu_usage_percent
       FROM (
         SELECT event_time, hostname, ${CPU_IDLE_RATIO_SQL} AS idle_ratio
-        FROM ${clusterSystemLogTableExpr('asynchronous_metric_log')}
-        ${buildWindowPrewhere(window)}
-        WHERE ${CPU_IDLE_METRIC_FILTER}
+        FROM ${buildCpuHistorySource(window)}
         GROUP BY event_time, hostname
         HAVING idle_ratio IS NOT NULL
       )

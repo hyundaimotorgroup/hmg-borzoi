@@ -32,9 +32,6 @@ export const LIVE_ASYNC_METRICS_SQL = `
   FROM system.asynchronous_metrics AS metrics
 `;
 
-export const SNAPSHOT_CPU_USAGE_PERCENT_SQL =
-  'if(count(cpu_idle_ratio) = count(), round(100 * (1 - avgOrNull(least(cpu_idle_ratio, 1))), 2), NULL)';
-
 const DEFAULT_CLUSTER_EXPR = '(SELECT cluster FROM system.clusters WHERE is_local = 1 LIMIT 1)';
 
 const MONITORING_QUERY_PATTERNS = [
