@@ -60,14 +60,15 @@ const LAST_MINUTE_METRIC_LOG_BOUNDED_PREWHERE = buildSystemLogPrewhere({
   endTimeExpr: 'now()',
 });
 
+// The legacy analyzer requires the lookup inline in clusterAllReplicas.
+const ASYNC_METRICS_CLUSTER_SQL = '(SELECT cluster FROM system.clusters WHERE is_local = 1 LIMIT 1)';
+
 // clusterAllReplicas assigns one virtual shard number to each unique host and port.
 // Count configured endpoints independently because the distributed read can skip replicas.
-const ASYNC_METRICS_TOPOLOGY_SQL = `WITH
-      (SELECT cluster FROM system.clusters WHERE is_local = 1 LIMIT 1) AS selected_cluster,
-      (
+const ASYNC_METRICS_TOPOLOGY_SQL = `WITH (
         SELECT uniqExact(host_name, port)
         FROM system.clusters
-        WHERE cluster = selected_cluster
+        WHERE cluster = ${ASYNC_METRICS_CLUSTER_SQL}
       ) AS expected_endpoints`;
 
 const SNAPSHOT_CPU_USAGE_PERCENT_SQL = `if(
@@ -100,7 +101,7 @@ export const getAsyncMetricsOverviewSummary = () => `
         maxIf(value, metric = 'ReplicasSumQueueSize') as replication_queue_value,
         ${CPU_IDLE_RATIO_SQL} AS cpu_idle_ratio
       FROM clusterAllReplicas(
-        selected_cluster,
+        ${ASYNC_METRICS_CLUSTER_SQL},
         view(${LIVE_ASYNC_METRICS_SQL})
       )
       WHERE metric IN (
@@ -131,7 +132,7 @@ const getAsyncMetricsOverviewMinimal = () => `
         maxIf(value, metric = 'ReplicasMaxAbsoluteDelay') as replication_lag_value,
         ${CPU_IDLE_RATIO_SQL} AS cpu_idle_ratio
       FROM clusterAllReplicas(
-        selected_cluster,
+        ${ASYNC_METRICS_CLUSTER_SQL},
         view(${LIVE_ASYNC_METRICS_SQL})
       )
       WHERE metric IN ('MemoryResident', 'OSMemoryTotal', 'ReplicasMaxAbsoluteDelay')

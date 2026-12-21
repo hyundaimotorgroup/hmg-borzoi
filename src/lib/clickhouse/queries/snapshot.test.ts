@@ -12,9 +12,13 @@ describe('SnapshotQueries CPU usage', () => {
     minimal: SnapshotQueries.getAsyncMetricsOverviewMinimal,
   }))('requires a valid CPU reading from every configured endpoint in the %s snapshot', (_name, buildQuery) => {
     const query = buildQuery();
+    const clusterLookup = '(SELECT cluster FROM system.clusters WHERE is_local = 1 LIMIT 1)';
+    const normalizedQuery = query.replace(/\s+/g, ' ');
 
-    expect(query).toMatch(/SELECT uniqExact\(host_name, port\)\s+FROM system\.clusters\s+WHERE cluster = selected_cluster\s+\) AS expected_endpoints/);
-    expect(query).toMatch(/FROM clusterAllReplicas\(\s+selected_cluster,/);
+    expect(normalizedQuery).toContain(
+      `SELECT uniqExact(host_name, port) FROM system.clusters WHERE cluster = ${clusterLookup} ) AS expected_endpoints`,
+    );
+    expect(normalizedQuery).toContain(`FROM clusterAllReplicas( ${clusterLookup},`);
     expect(query).toContain('_shard_num AS endpoint');
     expect(query).toContain('GROUP BY endpoint');
     expect(query).toContain(`${CPU_IDLE_RATIO_SQL} AS cpu_idle_ratio`);
