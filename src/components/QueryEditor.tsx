@@ -56,7 +56,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "sonner";
 import { writeTextSafe } from "@/lib/utils/clipboard";
-import { serializeQueryResultCsv } from "@/lib/utils/query-result-csv";
+import { createQueryResultCsvBlob } from "@/lib/utils/query-result-csv";
 import { useSettings } from "@/contexts/SettingsContext";
 import { formatDateWithTimezone } from "@/lib/utils/time-formatter";
 import { useNdjsonStream } from "@/lib/hooks/use-ndjson-stream";
@@ -620,8 +620,7 @@ export function QueryEditor({ currentUser: _currentUser, clusterId, clusterName,
 
   const exportResults = () => {
     if (!queryResult) return;
-    const csv = serializeQueryResultCsv(queryResult.columns, queryResult.rows, queryResult.columnTypes);
-    const blob = new Blob([csv], { type: "text/csv" });
+    const blob = createQueryResultCsvBlob(queryResult.columns, queryResult.rows, queryResult.columnTypes);
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;

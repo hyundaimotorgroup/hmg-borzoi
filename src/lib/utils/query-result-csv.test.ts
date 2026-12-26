@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { serializeQueryResultCsv } from './query-result-csv';
+import { createQueryResultCsvBlob, serializeQueryResultCsv } from './query-result-csv';
 
 describe('serializeQueryResultCsv', () => {
   it('serializes ordinary headers and multiple result rows in column order', () => {
@@ -61,5 +61,30 @@ describe('serializeQueryResultCsv', () => {
 
   it('preserves an empty result with no columns or rows', () => {
     expect(serializeQueryResultCsv([], [])).toBe('');
+  });
+});
+
+describe('createQueryResultCsvBlob', () => {
+  function readBytes(blob: Blob): Promise<Uint8Array> {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(new Uint8Array(reader.result as ArrayBuffer));
+      reader.onerror = () => reject(reader.error);
+      reader.readAsArrayBuffer(blob);
+    });
+  }
+
+  it('starts with a single UTF-8 BOM and keeps the serialized CSV unchanged', async () => {
+    const columns = ['측정 장소', '평균 온도'];
+    const rows = [['베란다', '-5.2']];
+    const columnTypes = ['String', 'Float64'];
+
+    const blob = createQueryResultCsvBlob(columns, rows, columnTypes);
+    const bytes = await readBytes(blob);
+
+    expect(blob.type).toBe('text/csv');
+    expect(Array.from(bytes.slice(0, 3))).toEqual([0xef, 0xbb, 0xbf]);
+    expect(new TextDecoder('utf-8', { ignoreBOM: true }).decode(bytes.slice(3)))
+      .toBe(serializeQueryResultCsv(columns, rows, columnTypes));
   });
 });
