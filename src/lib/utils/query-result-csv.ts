@@ -4,6 +4,8 @@ const INTEGER_TEXT = /^[+-]?\d+$/;
 const REAL_TEXT = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
 const FORMULA_PREFIX = /^[=+@－＋＝＠-]/u;
 const LEADING_CONTROL = /^[\t\r\n]/;
+// Excel does not detect UTF-8 in a CSV file without a byte order mark.
+const UTF8_BOM = '\uFEFF';
 
 function numericTextPattern(type: string): RegExp | undefined {
   let baseType = type;
@@ -33,4 +35,8 @@ export function serializeQueryResultCsv(columns: string[], rows: unknown[][], co
     columns.map((column) => csvCell(column)).join(','),
     ...rows.map((row) => row.map((value, index) => csvCell(value, numericPatterns?.[index])).join(',')),
   ].join('\n');
+}
+
+export function createQueryResultCsvBlob(columns: string[], rows: unknown[][], columnTypes?: string[]): Blob {
+  return new Blob([UTF8_BOM, serializeQueryResultCsv(columns, rows, columnTypes)], { type: 'text/csv' });
 }
