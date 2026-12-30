@@ -1,5 +1,6 @@
-const INTEGER_TYPE = /^(?:U?Int(?:8|16|32|64|128|256))$/;
+const INTEGER_TYPE = /^(?:U?Int(?:8|16|32|64|128|256)|Interval[A-Z][a-z]+)$/;
 const REAL_TYPE = /^(?:Float(?:32|64)|BFloat16|Decimal(?:32|64|128|256)?\(\d+(?:,\s*\d+)?\))$/;
+const WRAPPED_TYPE = /^(?:Nullable\(|LowCardinality\(|SimpleAggregateFunction\(\w+,\s*)(.*)\)$/;
 const INTEGER_TEXT = /^[+-]?\d+$/;
 const REAL_TEXT = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
 const FORMULA_PREFIX = /^[=+@－＋＝＠-]/u;
@@ -7,10 +8,10 @@ const LEADING_CONTROL = /^[\t\r\n]/;
 
 function numericTextPattern(type: string): RegExp | undefined {
   let baseType = type;
-  let wrapped = /^(?:Nullable|LowCardinality)\((.*)\)$/.exec(baseType);
+  let wrapped = WRAPPED_TYPE.exec(baseType);
   while (wrapped) {
     baseType = wrapped[1];
-    wrapped = /^(?:Nullable|LowCardinality)\((.*)\)$/.exec(baseType);
+    wrapped = WRAPPED_TYPE.exec(baseType);
   }
   if (INTEGER_TYPE.test(baseType)) return INTEGER_TEXT;
   if (REAL_TYPE.test(baseType)) return REAL_TEXT;

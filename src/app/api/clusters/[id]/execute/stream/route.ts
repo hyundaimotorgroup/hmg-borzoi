@@ -3,6 +3,7 @@ import { createClient as createHttpClient } from '@clickhouse/client';
 import { withClusterAccess, withFeatureFlag } from '@/lib/auth/middleware';
 import { isQueryEditorEnabled } from '@/lib/feature-flags';
 import { resolveCredentials } from '@/lib/clickhouse/index';
+import { parseJsonRow } from '@/lib/clickhouse/parse-json-row';
 import {
   parseRequestJson,
   prepareQueryForExecution,
@@ -136,7 +137,7 @@ export const POST = withFeatureFlag(isQueryEditorEnabled, withClusterAccess(asyn
               typeof (data as { text: unknown }).text === 'string'
             ) {
               try {
-                data = JSON.parse((data as { text: string }).text);
+                data = parseJsonRow((data as { text: string }).text);
               } catch {
                 // Keep as-is if parsing fails
               }

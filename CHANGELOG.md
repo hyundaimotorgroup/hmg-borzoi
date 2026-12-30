@@ -14,6 +14,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ### Fixed
 
+- Keep every digit of large integers and decimals in Query Editor results and exported CSV files, instead of rounding values such as `1234567890123456789`.
 - Restore cluster health scoring when the registered name identifies the ClickHouse cluster or an idle CPU sample exceeds 100%.
 - Sort size and duration columns (Active Merges, Distribution Queue, Replication Queue, DDL Queue, Failed Queries) by their actual value instead of the leading number, so `1000.00 MiB` no longer ranks above `4.00 GiB`.
 - Keep every 15-second sample in node and network charts for Last 15 mins. Only the last sample of each minute was drawn, which hid short peaks.
