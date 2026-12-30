@@ -247,6 +247,11 @@ export async function createClickHouseClient(
   }
 }
 
+/**
+ * The UI reads times without an offset as UTC, so the SQL has to return them in UTC
+ * (toTimeZone or a 'UTC' argument). A session_timezone setting is not an option, because
+ * profiles that lock settings reject every query sent with one.
+ */
 export async function executeQueryWithClient<T = Record<string, unknown>>(
   client: UnifiedClickHouseClient,
   query: string,

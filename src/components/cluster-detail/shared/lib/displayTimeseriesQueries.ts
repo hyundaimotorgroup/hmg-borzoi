@@ -21,7 +21,7 @@ function resolveDisplayRange(timeRange: TimeseriesRangeSelection, timezone: stri
 function buildLogPrewhere(startUtc: string, endUtc: string): string {
   const s = startUtc.slice(0, 10);
   const e = endUtc.slice(0, 10);
-  return `PREWHERE event_date BETWEEN toDate('${s}') AND toDate('${e}')
+  return `PREWHERE event_date BETWEEN toDate('${s}') - 1 AND toDate('${e}') + 1
        AND event_time BETWEEN toDateTime('${startUtc}', 'UTC')
                           AND toDateTime('${endUtc}', 'UTC')`;
 }
@@ -35,7 +35,7 @@ export function buildQueriesPanelDisplayQueries(timeRange: TimeseriesRangeSelect
   exception, exception_code,
   query_duration_ms, memory_usage,
   formatReadableSize(memory_usage) AS readable_memory_usage,
-  event_time, query
+  toTimeZone(event_time, 'UTC') AS event_time, query
 FROM (
   SELECT *,
     row_number() OVER (
@@ -188,7 +188,7 @@ export function buildUserStatsDisplayQueries(timeRange: TimeseriesRangeSelection
   const startDate = startUtc.slice(0, 10);
   const endDate = endUtc.slice(0, 10);
 
-  const prewhere = `PREWHERE event_date BETWEEN toDate('${startDate}') AND toDate('${endDate}')
+  const prewhere = `PREWHERE event_date BETWEEN toDate('${startDate}') - 1 AND toDate('${endDate}') + 1
        AND event_time BETWEEN toDateTime('${startUtc}', 'UTC')
                           AND toDateTime('${endUtc}', 'UTC')`;
 
@@ -242,7 +242,7 @@ WITH
     LIMIT 3
   )
 SELECT
-  toStartOfInterval(event_time, INTERVAL ${intervalSeconds} SECOND) AS time,
+  toStartOfInterval(event_time, INTERVAL ${intervalSeconds} SECOND, 'UTC') AS time,
   user,
   countIf(type = 'QueryFinish') AS queries
 FROM filtered
@@ -276,7 +276,7 @@ WITH
     LIMIT 3
   )
 SELECT
-  toStartOfInterval(event_time, INTERVAL ${intervalSeconds} SECOND) AS time,
+  toStartOfInterval(event_time, INTERVAL ${intervalSeconds} SECOND, 'UTC') AS time,
   user,
   round(sumIf(memory_usage, type = 'QueryFinish') / 1024 / 1024, 2) AS memory_mb
 FROM filtered
@@ -299,7 +299,7 @@ WITH
     LIMIT 3
   )
 SELECT
-  toDate(event_time) AS date,
+  toDate(event_time, 'UTC') AS date,
   user,
   sumIf(read_rows, type = 'QueryFinish' AND is_initial) AS total_rows
 FROM filtered
