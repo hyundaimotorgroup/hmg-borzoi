@@ -3,11 +3,13 @@ import { logger } from '@/lib/utils/logger';
 const DEFAULT_TTL_SECONDS = 60;
 const MAX_CACHE_SIZE = 500;
 const MAX_TTL_JITTER_MS = 8_000;
+const MAX_RANGE_TTL_MS = 10 * 60 * 1000;
 
 interface CacheEntry<T> {
   data: T;
   expiresAt: number;
   createdAt: number;
+  requestedAt: number;
 }
 
 const globalForTimeseriesCache = globalThis as typeof globalThis & {
@@ -17,6 +19,8 @@ const globalForTimeseriesCache = globalThis as typeof globalThis & {
 class TimeseriesCache {
   private cache: Map<string, CacheEntry<unknown>>;
   private ttl: number = DEFAULT_TTL_SECONDS * 1000;
+  // Set once an operator configures a TTL (/api/cache/configure); it then applies to every entry.
+  private ttlConfigured = false;
   private maxSize: number = MAX_CACHE_SIZE;
   private cleanupInterval: ReturnType<typeof setInterval> | null = null;
 
@@ -89,15 +93,29 @@ class TimeseriesCache {
   }
 
   /**
-   * Store data in cache
+   * Store data in cache, unless a request that started later has already stored its result
+   *
+   * @param requestedAt performance.now() at the start of the request
+   * @param ttlMs entry lifetime; defaults to the cache TTL
    */
-  set<T>(clusterId: string, metrics: string[], rangeKey: string, data: T): void {
+  set<T>(
+    clusterId: string,
+    metrics: string[],
+    rangeKey: string,
+    data: T,
+    requestedAt: number = performance.now(),
+    ttlMs: number = this.ttl
+  ): void {
     const key = this.generateKey(clusterId, metrics, rangeKey);
+    if ((this.cache.get(key)?.requestedAt ?? -Infinity) > requestedAt) {
+      return;
+    }
 
     const entry: CacheEntry<T> = {
       data,
-      expiresAt: Date.now() + this.ttl + this.getJitterMs(key),
+      expiresAt: Date.now() + ttlMs + this.getJitterMs(key),
       createdAt: Date.now(),
+      requestedAt,
     };
 
     // Remove the oldest entry when max size is exceeded (LRU)
@@ -117,7 +135,20 @@ class TimeseriesCache {
    */
   setTTL(ttlSeconds: number): void {
     this.ttl = ttlSeconds * 1000;
+    this.ttlConfigured = true;
     logger.debug(`[TimeseriesCache] TTL updated to ${ttlSeconds} seconds`);
+  }
+
+  /**
+   * Lifetime for a range whose buckets are all complete: the data cannot change until the next
+   * bucket starts (and then the cache key changes), so coarser buckets can be kept longer than
+   * the default minute. A TTL configured by the operator always wins, so 0 still disables caching.
+   * A range that still reaches into the present has an unfinished last bucket and keeps the
+   * default TTL.
+   */
+  ttlForInterval(intervalSeconds: number, rangeComplete: boolean = true): number {
+    if (this.ttlConfigured || !rangeComplete) return this.ttl;
+    return Math.max(this.ttl, Math.min(intervalSeconds * 1000, MAX_RANGE_TTL_MS));
   }
 
   /**

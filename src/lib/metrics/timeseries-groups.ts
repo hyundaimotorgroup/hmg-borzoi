@@ -47,3 +47,32 @@ const METRIC_GROUPS = new Map<string, TimeseriesMetricGroup>([
 export function getTimeseriesMetricGroup(metric: string): TimeseriesMetricGroup | null {
   return METRIC_GROUPS.get(metric.trim()) ?? null;
 }
+
+// Metrics in these groups read one log table with the same filter, so a single scan can serve all of them.
+const BATCHED_GROUPS: ReadonlySet<TimeseriesMetricGroup> = new Set(["metric_log", "query_log"]);
+
+// asynchronous_metric_log metrics that only filter the metric column can share one scan.
+// cpu builds its own per-sample source (see buildCpuHistorySource) and stays on its own query.
+const ASYNC_BATCHED_METRICS: ReadonlySet<string> = new Set([
+  "memory", "disk", "freeDiskSpace", "replicationLag", "replicationQueue",
+]);
+
+function getBatchKey(metric: string, group: TimeseriesMetricGroup): string {
+  if (BATCHED_GROUPS.has(group)) return group;
+  if (group === "async_metric_log" && ASYNC_BATCHED_METRICS.has(metric)) return group;
+  return metric;
+}
+
+export function groupTimeseriesMetrics(metrics: readonly string[]): string[][] {
+  const batches = new Map<string, string[]>();
+
+  metrics.forEach((metric) => {
+    const group = getTimeseriesMetricGroup(metric);
+    if (!group) return;
+
+    const key = getBatchKey(metric, group);
+    batches.set(key, [...(batches.get(key) ?? []), metric]);
+  });
+
+  return [...batches.values()];
+}
